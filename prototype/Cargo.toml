@@ -1,0 +1,34 @@
+# PROTOTYPE, throwaway. Not tarnish. See README.md.
+[workspace]
+resolver = "3"
+members = ["today", "variables", "pipes"]
+
+[workspace.package]
+edition = "2024"
+
+[workspace.dependencies]
+ctrlc = "3.5"
+mitsein = "0.10"
+nix = { version = "0.31", default-features = false, features = ["fs"] }
+rustyline = "19"
+winnow = "1.0"
+
+[workspace.lints.rust]
+unused_qualifications = "warn"
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+absolute_paths = "warn"
+redundant_clone = "warn"
+dbg_macro = "warn"
+undocumented_unsafe_blocks = "warn"
+clone_on_ref_ptr = "warn"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+let_underscore_untyped = "warn"
+unwrap_used = "warn"
+print_stderr = "warn"
+print_stdout = "warn"
+struct_excessive_bools = "warn"
+fn_params_excessive_bools = "warn"
