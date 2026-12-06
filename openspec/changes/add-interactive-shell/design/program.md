@@ -1,6 +1,6 @@
 # add-interactive-shell: program
 
-Status: Locked on 2026-12-05 (Plannotator, "LGTM"), amended through A-3.
+Status: Locked on 2026-12-05 (Plannotator, "LGTM"), amended through A-4.
 
 ## Summary
 
@@ -231,7 +231,7 @@ impl Input {
 }
 
 /// One piped line, read a byte at a time up to its `\n`. A line that isn't valid
-/// UTF-8 is an error for that line only (D-4).
+/// UTF-8, or that holds a NUL byte, is an error for that line only (D-4, A-4).
 fn read_piped(pipe: &File) -> Result<Next, AppError>;
 
 /// `~/src [1] $ `, built fresh from the current folder, `HOME` and the last status (FR-024).
@@ -591,7 +591,7 @@ D-1 to D-7 settled as recommended in chat on 2026-12-05: "i agree with your sugg
 1. **D-1: the smoke check is a Rust integration test,** `tests/smoke.rs`, which `cargo test` already runs on both systems in CI. The other choice is a shell script that CI runs as its own step. Recommendation: the Rust test. It needs nothing extra in CI and no shell tricks that differ between bash 3.2 and 5.
 2. **D-2: with `PATH` unset, tarnish searches `/usr/bin:/bin`.** bash, zsh and dash all still run `date` when `PATH` is unset, each from its own built-in list, and `/usr/bin` and `/bin` are the only folders all three lists share (both are also in macOS's `getconf PATH`). An empty `PATH` means only the current folder, as in bash and dash (zsh finds nothing). The product paper didn't cover this, so it went into FR-014 as product amendment A-2. Recommendation: `/usr/bin:/bin`.
 3. **D-3: a failure while starting ends tarnish with status 1.** This covers installing the Ctrl-C guard, duplicating stdin, and starting the line editor. Each of these is close to impossible, and carrying on would silently break FR-026, FR-002 or FR-001. Recommendation: report the error and exit 1.
-4. **D-4: a piped line that isn't valid UTF-8 fails on its own.** The message is `tarnish: input is not valid UTF-8`, with status 1, and the next line still runs (FR-002). The other choice is replacing the bad bytes, which would hand the program different bytes than the user wrote. Recommendation: fail that line.
+4. **D-4: a piped line that isn't valid UTF-8 fails on its own.** The message is `tarnish: input is not valid UTF-8`, with status 1, and the next line still runs (FR-002). The other choice is replacing the bad bytes, which would hand the program different bytes than the user wrote. Recommendation: fail that line. (A-4) A line holding a NUL byte fails the same way, with `tarnish: input has a NUL byte`. POSIX says shell input "shall consist of characters and shall not contain the NUL character" (`sh`, INPUT FILES, https://pubs.opengroup.org/onlinepubs/9799919799/utilities/sh.html), so both halves of that rule get the same treatment. bash and dash drop the byte instead.
 5. **D-5: Ctrl-D's `exit` goes to stderr.** That's where bash writes it, checked through a pseudo-terminal, so `tarnish > out.txt` doesn't put `exit` in the file. Recommendation: stderr.
 6. **D-6: README authorship.** Each slice updates the README for what it changed, written in Cyan's voice (the `style` skill's voice reference). Slice 4 drafts the design section and "what I'd add next", and Cyan rewrites them before sharing. Recommendation: as written.
 7. **D-7: create the GitHub repository before slice 1.** That way CI checks every slice on Linux, which is the only place Linux runs. Creating it is outward-facing, so it waits on Cyan's go-ahead, and whether it starts public or private is his call. Recommendation: create it before slice 1. (A-2) Settled: created before slice 1 and made public. This change's code goes into `main` through one pull request from the branch `add-interactive-shell`, one commit per slice.
@@ -632,6 +632,10 @@ Each slice ends with `cargo fmt --check`, `cargo clippy --all-targets --locked -
 None yet.
 
 ## Amendments
+
+### A-4 (2026-12-06): a line with a NUL byte fails on its own
+
+The slice 2 review found that a NUL byte in a piped line reached `Program::run`, where Rust refused it with `nul byte found in provided data` and 126. Probed: bash and dash drop the byte, zsh does neither. POSIX leaves the shell's behavior open but puts NUL and non-characters in one rule about the input, so the NUL case now fails its line like invalid UTF-8 (D-4): `tarnish: input has a NUL byte`, status 1, and the next line still runs. Approved in chat: "makes sense. let's go with your pick". Touches D-4 and `read_piped`; adds a requirement to `specs/piped-input`.
 
 ### A-3 (2026-12-06): a failed write to stderr doesn't stop tarnish
 
