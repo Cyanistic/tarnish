@@ -720,6 +720,12 @@ Slice 1:
 - `Program::at` asks `access` for `X_OK`, as `on_path` does, so a `Program` is always one this user may run. A program that fails to start is named by the path that was found, and the first `PATH` match that can't run keeps the OS's reason instead of a fixed `Permission denied`.
 - When the current folder no longer exists, a program starts without `PWD`, instead of inheriting the `PWD` tarnish started with, which names some other folder.
 
+Slice 2:
+
+- `Line::from_str` takes the user's message from the failure's label with `expect`, replacing slice 1's `syntax error at column N` stand-in. Every rule but `closing` accepts any character, so a missing closing quote is the only way the grammar fails, and every `closing` carries a label. The 6,000-line fuzz probe and the property test back this up.
+- P2's `ls | wc` smoke check compares tarnish with `ls` run directly on `|` and `wc`, because GNU and macOS `ls` word a missing file differently. A first version created both files instead, which tested a different scenario.
+- The property test joins words with single spaces; the table covers runs of blanks and a tab on its own. Its module also imports `proptest::collection::vec` and `super::Line`.
+
 ## Amendments
 
 ### A-8 (2026-12-07): slice 4's review fixes

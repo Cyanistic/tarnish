@@ -13,15 +13,15 @@ The groups follow `design/program.md`'s build order, one group per slice. Each s
 - [x] 1.7 Write `src/command.rs` (`Command::Program`, `resolve`, `run`, `Flow`) and `src/program.rs` (`find`, `at`, `on_path` with `access`, `./` for an empty `PATH` entry, `/usr/bin:/bin` when `PATH` is unset, `run` with argv[0] as typed and `PWD`); verify with a probe against bash: `nosuchcmd` (127), `./nope` (127), a file without execute permission (126), the only `PATH` match not executable (full path, 126), a mode-`0001` file skipped for a later match, a directory (126), `./closed/x` (126), an empty `PATH` entry, `PATH` unset, and a program ended by `TERM` (143)
 - [x] 1.8 Write `tests/smoke.rs` with the `Case` table and cases for running a program, `nosuchcmd`, a file without execute permission, a directory, and `head -n 1` followed by `payload` printing `payload`; verify `cargo test --locked` passes, and that the `head -n 1` case fails when `Input::Pipe` is temporarily switched to `io::stdin().lines()` (clippy refuses that too), then restore
 - [x] 1.9 Start `README.md` in Cyan's voice: what tarnish does so far and how to build and run it; verify every command in it runs as written
-- [ ] 1.10 Commit slice 1, push the branch, and open one draft pull request into `main` for the whole change; verify CI passes on `ubuntu-24.04` and `macos-15`
+- [x] 1.10 Commit slice 1, push the branch, and open one draft pull request into `main` for the whole change; verify CI passes on `ubuntu-24.04` and `macos-15`
 
 ## 2. Quoting
 
-- [ ] 2.1 Add the `single_quoted`, `double_quoted`, `escaped` and `closing` rules and the trailing backslash to `src/line.rs`; verify `printf '[%s]' "two  spaces" 'single quoted' a"b c"d ''` prints `[two  spaces][single quoted][ab cd][]`, and `echo 'abc` prints `tarnish: unclosed single quote` with status 2
-- [ ] 2.2 Add the table test (`Case`, `lines_split_into_words_as_bash_splits_them`) with at least one case for each of FR-004 to FR-011; verify `cargo test --locked` passes and every FR has a case (SC-003)
-- [ ] 2.3 Add `proptest` as a dev-dependency and the round-trip property test (`Style`, `any_word`, `any_style`, `parsed_words`, `quoted_words_come_back_unchanged`); verify it passes, and that it fails when the `\$` escape inside double quotes is temporarily removed, then restore
-- [ ] 2.4 Add smoke cases for the P1 `printf` line, the unclosed quote, `ls | wc` and `echo $HOME`; verify `cargo test --locked` passes
-- [ ] 2.5 Probe against bash: each row of `product.md`'s quoting table, then thousands of random lines built from `a`, blanks, `'`, `"` and `\` run through `printf '<%s>'` in both; verify the same output or the same error status, delete the probe, and add a line to the README saying the lexer was checked against bash this way
+- [x] 2.1 Add the `single_quoted`, `double_quoted`, `escaped` and `closing` rules and the trailing backslash to `src/line.rs`; verify `printf '[%s]' "two  spaces" 'single quoted' a"b c"d ''` prints `[two  spaces][single quoted][ab cd][]`, and `echo 'abc` prints `tarnish: unclosed single quote` with status 2
+- [x] 2.2 Add the table test (`Case`, `lines_split_into_words_as_bash_splits_them`) with at least one case for each of FR-004 to FR-011; verify `cargo test --locked` passes and every FR has a case (SC-003)
+- [x] 2.3 Add `proptest` as a dev-dependency and the round-trip property test (`Style`, `any_word`, `any_style`, `parsed_words`, `quoted_words_come_back_unchanged`); verify it passes, and that it fails when the `\$` escape inside double quotes is temporarily removed, then restore
+- [x] 2.4 Add smoke cases for the P1 `printf` line, the unclosed quote, `ls | wc` and `echo $HOME`; verify `cargo test --locked` passes
+- [x] 2.5 Probe against bash: each row of `product.md`'s quoting table, then thousands of random lines built from `a`, blanks, `'`, `"` and `\` run through `printf '<%s>'` in both; verify the same output or the same error status, delete the probe, and add a line to the README saying the lexer was checked against bash this way
 
 ## 3. cd, pwd and exit
 

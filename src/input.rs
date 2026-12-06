@@ -40,7 +40,7 @@ impl Input {
 }
 
 /// One piped line, read a byte at a time up to its `\n`. A line that isn't valid
-/// UTF-8 is an error for that line only (D-4).
+/// UTF-8, or that holds a NUL byte, is an error for that line only (D-4, A-4).
 fn read_piped(pipe: &File) -> Result<Next, AppError> {
     let mut line = Vec::new();
     #[expect(
@@ -58,6 +58,11 @@ fn read_piped(pipe: &File) -> Result<Next, AppError> {
             // bash, zsh and dash all stop quietly here, with the last status.
             Err(_) => return Ok(Next::End),
         }
+    }
+    // POSIX: shell input "shall consist of characters and shall not contain the NUL
+    // character" (sh, INPUT FILES). A line that breaks either half fails on its own.
+    if line.contains(&0) {
+        return Err(err!(Failed, "input has a NUL byte"));
     }
     String::from_utf8(line)
         .map(Next::Line)
