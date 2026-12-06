@@ -1,6 +1,6 @@
 # add-interactive-shell: program
 
-Status: Locked on 2026-12-05 (Plannotator, "LGTM"), amended through A-2.
+Status: Locked on 2026-12-05 (Plannotator, "LGTM"), amended through A-3.
 
 ## Summary
 
@@ -31,7 +31,7 @@ How the skeleton expresses the architecture:
 
 | Architecture box | Where it lives |
 |---|---|
-| main loop | `main.rs`: `main` owns `Input` and `last`, `run_line` holds the `?`s, `report` is the one `eprintln!` |
+| main loop | `main.rs`: `main` owns `Input` and `last`, `run_line` holds the `?`s, ~~`report` is the one `eprintln!`~~ (A-3) `report` is the one writer to stderr |
 | `Input`, prompt | `input.rs` |
 | `Line` | `line.rs`; its parsers are private, and `FromStr` is the only way in |
 | `resolve` | `Command::resolve` in `command.rs` picks the builtin by name; argument types are in `builtin.rs`; the `PATH` search is `Program::find` in `program.rs` |
@@ -117,6 +117,7 @@ disallowed-methods = [
     { path = "std::io::Stdin::lock", reason = "reads ahead past the current line; read piped input through Input::Pipe" },
     { path = "std::io::Stdin::lines", reason = "reads ahead past the current line; read piped input through Input::Pipe" },
     { path = "std::io::Stdin::read_line", reason = "reads ahead past the current line; read piped input through Input::Pipe" },
+    { path = "std::io::stderr", reason = "errors are printed in one place: return an AppError and let report in main.rs print it" },  # A-3
 ]
 ```
 
@@ -181,8 +182,9 @@ fn start() -> Result<Input, AppError>;
 /// Split, give meaning, run. Every `?` here lands in `main`'s one `report`.
 fn run_line(text: &str, last: u8) -> Result<Flow, AppError>;
 
-/// `tarnish: {e}` on stderr (FR-027).
-#[expect(clippy::print_stderr, reason = "the one place errors are printed")]
+/// `tarnish: {e}` on stderr (FR-027). A failed write is skipped, as bash and zsh
+/// skip it, so tarnish keeps going (A-3).
+#[expect(clippy::disallowed_methods, reason = "the one place errors are printed")]
 fn report(e: &AppError);
 ```
 
@@ -572,7 +574,7 @@ Each invariant from the architecture paper, and what holds it in the skeleton:
 | `Program.path` contains a `/` | the same private fields: `at` only sees names with a `/`, and `on_path` writes an empty `PATH` entry as `./` |
 | builtin arguments are valid before anything runs | `CdTarget` and `ExitWith` come out of `TryFrom<&[String]>`; `pwd`'s are a slice pattern in `resolve` |
 | every io error carries what tarnish was doing and the path | `AppError` has no `From<io::Error>`; `reason` gives the OS's wording for the message |
-| every error is printed once, with the prefix, on stderr | `report` in `main.rs`, the only `#[expect(clippy::print_stderr)]` |
+| every error is printed once, with the prefix, on stderr | ~~`report` in `main.rs`, the only `#[expect(clippy::print_stderr)]`~~ (A-3) `report` in `main.rs`, the only `#[expect(clippy::disallowed_methods)]` for `std::io::stderr`; `print_stderr` still refuses `eprintln!` |
 | the last status has one writer | `last` is a local in `main`; `run_line` and `Input::read` take it by value |
 | the current folder and `PWD` are never stored | `Program::run` sets `PWD` from `env::current_dir()` for each program; `prompt` asks every time |
 | `HOME` unset stays unset | `clippy.toml` refuses `std::env::home_dir` |
@@ -630,6 +632,10 @@ Each slice ends with `cargo fmt --check`, `cargo clippy --all-targets --locked -
 None yet.
 
 ## Amendments
+
+### A-3 (2026-12-06): a failed write to stderr doesn't stop tarnish
+
+Follows architecture A-3. `report` writes with `writeln!` to `std::io::stderr` and skips a failed write with `.ok()`, as bash and zsh do, instead of panicking in `eprintln!`. `clippy.toml` refuses `std::io::stderr` everywhere else, and `print_stderr` still refuses `eprintln!`. Approved in chat: "sounds good with your thing. i agree with your uestion!". Touches the `clippy.toml` and `main.rs` skeletons, the Rationale table and the printing invariant.
 
 ### A-2 (2026-12-06): a public repository, and one pull request for the code
 
