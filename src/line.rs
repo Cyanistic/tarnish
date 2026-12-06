@@ -294,7 +294,7 @@ mod tests {
 
     /// Any text without a newline, which no line can hold. Includes `|`, `$` and
     /// the rest, so the property still holds once one of them gets a meaning.
-    fn any_word() -> impl Strategy<Value = String> {
+    fn any_text() -> impl Strategy<Value = String> {
         "[^\n]*"
     }
 
@@ -303,6 +303,42 @@ mod tests {
             Just(Style::Single),
             Just(Style::Double),
             Just(Style::Backslash),
+        ]
+    }
+
+    /// Part of a word, and how it is quoted.
+    #[derive(Debug, Clone)]
+    struct Piece {
+        text: String,
+        style: Style,
+    }
+
+    /// A word as someone might type it: one to three pieces, each quoted its own
+    /// way, so `John Doe` could be written `John' D'"oe"`.
+    fn any_word() -> impl Strategy<Value = Vec<Piece>> {
+        vec(
+            (any_text(), any_style()).prop_map(|(text, style)| Piece { text, style }),
+            1..4,
+        )
+    }
+
+    /// What the word says.
+    fn text(word: &[Piece]) -> String {
+        word.iter().map(|piece| piece.text.as_str()).collect()
+    }
+
+    /// How the word is typed.
+    fn written(word: &[Piece]) -> String {
+        word.iter()
+            .map(|piece| piece.style.quote(&piece.text))
+            .collect()
+    }
+
+    /// A quote that can be left open, and the message for a line that ends inside it.
+    fn any_open_quote() -> impl Strategy<Value = (Style, &'static str)> {
+        prop_oneof![
+            Just((Style::Single, "unclosed single quote")),
+            Just((Style::Double, "unclosed double quote")),
         ]
     }
 
@@ -316,17 +352,36 @@ mod tests {
     }
 
     proptest! {
-        /// Any words, each quoted one of the three ways and joined by blanks,
-        /// parse back to exactly those words.
+        /// Any words, typed as quoted pieces and joined by runs of blanks, parse
+        /// back to exactly those words.
         #[test]
-        fn quoted_words_come_back_unchanged(words in vec(any_word(), 1..6), styles in vec(any_style(), 6)) {
-            let line = words
-                .iter()
-                .zip(&styles)
-                .map(|(word, style)| style.quote(word))
-                .collect::<Vec<_>>()
-                .join(" ");
-            prop_assert_eq!(parsed_words(&line), Ok(words), "line: {:?}", line);
+        fn quoted_words_come_back_unchanged(
+            words in vec(any_word(), 1..6),
+            blanks in "[ \t]{1,3}",
+            edges in "[ \t]{0,2}",
+        ) {
+            let typed: Vec<String> = words.iter().map(|word| written(word)).collect();
+            let line = format!("{edges}{}{edges}", typed.join(&blanks));
+            let said: Vec<String> = words.iter().map(|word| text(word)).collect();
+            prop_assert_eq!(parsed_words(&line), Ok(said), "line: {:?}", line);
+        }
+
+        /// A line that ends inside a quote names that quote, whatever comes before
+        /// it and whatever it holds: `"it's` is an unclosed double quote. The last
+        /// word isn't empty, since an empty word is `''` in every style.
+        #[test]
+        fn a_line_ending_inside_a_quote_names_it(
+            words in vec(any_word(), 0..4),
+            last in "[^\n]+",
+            (style, message) in any_open_quote(),
+        ) {
+            let quoted = style.quote(&last);
+            let open = quoted
+                .strip_suffix(['\'', '"'])
+                .expect("a quoted word ends with its quote");
+            let typed: Vec<String> = words.iter().map(|word| written(word)).collect();
+            let line = format!("{} {open}", typed.join(" "));
+            prop_assert_eq!(parsed_words(&line), Err(message.to_owned()), "line: {:?}", line);
         }
     }
 }
