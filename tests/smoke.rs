@@ -74,6 +74,33 @@ fn piped_p1_scenarios_match_bash() {
             stderr: "",
             status: 0,
         },
+        // Quotes and backslashes (FR-005 to FR-008).
+        Case {
+            script: "printf '[%s]' \"two  spaces\" 'single quoted' a\"b c\"d ''\n",
+            stdout: "[two  spaces][single quoted][ab cd][]".into(),
+            stderr: "",
+            status: 0,
+        },
+        // An unclosed quote runs nothing and sets 2 (FR-010).
+        Case {
+            script: "echo 'abc\n",
+            stdout: String::new(),
+            stderr: "tarnish: unclosed single quote\n",
+            status: 2,
+        },
+        // The next line still runs.
+        Case {
+            script: "echo \"abc\necho next\n",
+            stdout: "next\n".into(),
+            stderr: "tarnish: unclosed double quote\n",
+            status: 0,
+        },
+        Case {
+            script: "echo $HOME\n",
+            stdout: "$HOME\n".into(),
+            stderr: "",
+            status: 0,
+        },
     ];
     for case in cases {
         let output = run(case.script);
@@ -89,4 +116,24 @@ fn piped_p1_scenarios_match_bash() {
         );
         assert_eq!(got, want, "script: {:?}", case.script);
     }
+
+    // `|` is plain text, so `ls` gets `|` and `wc` as arguments and reports both
+    // missing (FR-009, P2). GNU and macOS `ls` word that differently, so what
+    // tarnish must print is whatever `ls` prints when run with them directly.
+    let dir = tempfile::tempdir().expect("a temporary folder can be created");
+    let direct = Command::new("ls")
+        .args(["|", "wc"])
+        .current_dir(dir.path())
+        .env("PATH", "/usr/bin:/bin")
+        .output()
+        .expect("ls starts");
+    let piped = run("ls | wc\n");
+    let text = |output: &process::Output| {
+        (
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+            output.status.code(),
+        )
+    };
+    assert_eq!(text(&piped), text(&direct), "script: \"ls | wc\"");
 }
