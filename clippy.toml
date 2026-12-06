@@ -1,0 +1,9 @@
+max-struct-bools = 0
+max-fn-params-bools = 0
+disallowed-methods = [
+    { path = "std::env::home_dir", reason = "falls back to the password file when HOME is unset; read std::env::var_os(\"HOME\")" },
+    { path = "std::io::Stdin::lock", reason = "reads ahead past the current line; read piped input through Input::Pipe" },
+    { path = "std::io::Stdin::lines", reason = "reads ahead past the current line; read piped input through Input::Pipe" },
+    { path = "std::io::Stdin::read_line", reason = "reads ahead past the current line; read piped input through Input::Pipe" },
+    { path = "std::io::stderr", reason = "errors are printed in one place: return an AppError and let report in main.rs print it" },
+]

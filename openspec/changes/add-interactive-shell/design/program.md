@@ -711,7 +711,14 @@ Each slice ends with `cargo fmt --check`, `cargo clippy --all-targets --locked -
 
 ## Deviation log
 
-None yet.
+Slice 1:
+
+- Each item arrives with the slice that first uses it: `Input::Terminal`, `Next::Interrupted`, `Command::Builtin`, `Flow::Exit`, `start`, the `last` parameter of `Input::read` and `Command::run`, and the rustyline and ctrlc dependencies. Landing them early would mean silencing `dead_code`.
+- Until slice 2, quotes and backslashes are plain text and words split on blanks only. `Line::from_str` turns a grammar failure into `syntax error at column N` (`Usage`), which no slice-1 line can reach; slice 2's quote labels replace it.
+- New items: `DEFAULT_PATH` in `program.rs`; `read_piped` reads with `File::bytes()` under `#[expect(clippy::unbuffered_bytes)]`; D-3's message for a failed duplicate is `duplicating stdin: {reason}`.
+- A failed read of piped input counts as the end of input, quietly, with the last status. bash, zsh and dash all do this (probed with `< /`: no output, status 0). Reporting it instead had made a repeating read error print forever.
+- `Program::at` asks `access` for `X_OK`, as `on_path` does, so a `Program` is always one this user may run. A program that fails to start is named by the path that was found, and the first `PATH` match that can't run keeps the OS's reason instead of a fixed `Permission denied`.
+- When the current folder no longer exists, a program starts without `PWD`, instead of inheriting the `PWD` tarnish started with, which names some other folder.
 
 ## Amendments
 
