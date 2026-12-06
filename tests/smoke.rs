@@ -1,16 +1,16 @@
 // Named test: CI is the only place Linux runs, and this is the only check there that
 // drives the real binary (U-7). Its blind spot: anything that needs a terminal.
 
+use std::fs;
 use std::io::Write;
+use std::path::Path;
 use std::process::{self, Command, Stdio};
 
 /// One piped script, and what tarnish must print and exit with.
 struct Case {
     /// The lines piped into tarnish.
     script: &'static str,
-    /// Built at run time where it depends on the OS: `cd /tmp; pwd` prints
-    /// `/private/tmp` on macOS.
-    stdout: String,
+    stdout: &'static str,
     stderr: &'static str,
     status: i32,
 }
@@ -19,9 +19,14 @@ struct Case {
 /// with `HOME` set to it and `PATH=/usr/bin:/bin`.
 fn run(script: &str) -> process::Output {
     let dir = tempfile::tempdir().expect("a temporary folder can be created");
+    run_in(dir.path(), script)
+}
+
+/// `run` in a folder the caller made, for a check that needs to know its path.
+fn run_in(dir: &Path, script: &str) -> process::Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_tarnish"))
-        .current_dir(dir.path())
-        .env("HOME", dir.path())
+        .current_dir(dir)
+        .env("HOME", dir)
         .env("PATH", "/usr/bin:/bin")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -43,26 +48,26 @@ fn piped_p1_scenarios_match_bash() {
         // Running a program: arguments split on blanks.
         Case {
             script: "printf [%s] a  b\n",
-            stdout: "[a][b]".into(),
+            stdout: "[a][b]",
             stderr: "",
             status: 0,
         },
         Case {
             script: "nosuchcmd\n",
-            stdout: String::new(),
+            stdout: "",
             stderr: "tarnish: nosuchcmd: command not found\n",
             status: 127,
         },
         // A file without execute permission.
         Case {
             script: "touch notes.txt\n./notes.txt\n",
-            stdout: String::new(),
+            stdout: "",
             stderr: "tarnish: ./notes.txt: Permission denied\n",
             status: 126,
         },
         Case {
             script: "/tmp\n",
-            stdout: String::new(),
+            stdout: "",
             stderr: "tarnish: /tmp: is a directory\n",
             status: 126,
         },
@@ -70,36 +75,71 @@ fn piped_p1_scenarios_match_bash() {
         // and tarnish never runs it (FR-002).
         Case {
             script: "head -n 1\npayload\n",
-            stdout: "payload\n".into(),
+            stdout: "payload\n",
             stderr: "",
             status: 0,
         },
         // Quotes and backslashes (FR-005 to FR-008).
         Case {
             script: "printf '[%s]' \"two  spaces\" 'single quoted' a\"b c\"d ''\n",
-            stdout: "[two  spaces][single quoted][ab cd][]".into(),
+            stdout: "[two  spaces][single quoted][ab cd][]",
             stderr: "",
             status: 0,
         },
         // An unclosed quote runs nothing and sets 2 (FR-010).
         Case {
             script: "echo 'abc\n",
-            stdout: String::new(),
+            stdout: "",
             stderr: "tarnish: unclosed single quote\n",
             status: 2,
         },
         // The next line still runs.
         Case {
             script: "echo \"abc\necho next\n",
-            stdout: "next\n".into(),
+            stdout: "next\n",
             stderr: "tarnish: unclosed double quote\n",
             status: 0,
         },
         Case {
             script: "echo $HOME\n",
-            stdout: "$HOME\n".into(),
+            stdout: "$HOME\n",
             stderr: "",
             status: 0,
+        },
+        // A bare `exit` ends with the last status, and nothing after it runs (FR-021).
+        Case {
+            script: "false\nexit\necho after\n",
+            stdout: "",
+            stderr: "",
+            status: 1,
+        },
+        // A bad `exit` argument sets 2 (FR-022)...
+        Case {
+            script: "exit abc\n",
+            stdout: "",
+            stderr: "tarnish: exit: abc: numeric argument required\n",
+            status: 2,
+        },
+        // ...and the next line still runs.
+        Case {
+            script: "exit abc\necho next\n",
+            stdout: "next\n",
+            stderr: "tarnish: exit: abc: numeric argument required\n",
+            status: 0,
+        },
+        // A failed `cd` leaves the folder where it was (FR-019).
+        Case {
+            script: "cd /usr\ncd /nope\npwd\nfalse\n",
+            stdout: "/usr\n",
+            stderr: "tarnish: cd: /nope: No such file or directory\n",
+            status: 1,
+        },
+        // `~` is plain text, so `cd` looks for a folder named `~` (P2).
+        Case {
+            script: "cd ~\n",
+            stdout: "",
+            stderr: "tarnish: cd: ~: No such file or directory\n",
+            status: 1,
         },
     ];
     for case in cases {
@@ -109,11 +149,7 @@ fn piped_p1_scenarios_match_bash() {
             String::from_utf8_lossy(&output.stderr),
             output.status.code(),
         );
-        let want = (
-            case.stdout.as_str().into(),
-            case.stderr.into(),
-            Some(case.status),
-        );
+        let want = (case.stdout.into(), case.stderr.into(), Some(case.status));
         assert_eq!(got, want, "script: {:?}", case.script);
     }
 
@@ -136,4 +172,30 @@ fn piped_p1_scenarios_match_bash() {
         )
     };
     assert_eq!(text(&piped), text(&direct), "script: \"ls | wc\"");
+
+    // `pwd` prints the path as the OS reports it, so `/tmp` is `/private/tmp` on
+    // macOS, and a bare `cd` goes to `HOME`, which is a fresh folder whose path is
+    // only known once it exists (FR-018, FR-020, FR-021).
+    let home = tempfile::tempdir().expect("a temporary folder can be created");
+    let script = "cd /tmp\npwd\ncd\npwd\nexit 3\necho after\n";
+    let canonical = |path: &Path| {
+        fs::canonicalize(path)
+            .expect("the folder exists")
+            .display()
+            .to_string()
+    };
+    let want = (
+        format!(
+            "{}\n{}\n",
+            canonical(Path::new("/tmp")),
+            canonical(home.path())
+        ),
+        String::new(),
+        Some(3),
+    );
+    assert_eq!(
+        text(&run_in(home.path(), script)),
+        want,
+        "script: {script:?}"
+    );
 }

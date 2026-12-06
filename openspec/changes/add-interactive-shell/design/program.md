@@ -726,6 +726,16 @@ Slice 2:
 - P2's `ls | wc` smoke check compares tarnish with `ls` run directly on `|` and `wc`, because GNU and macOS `ls` word a missing file differently. A first version created both files instead, which tested a different scenario.
 - The property test joins words with single spaces; the table covers runs of blanks and a tab on its own. Its module also imports `proptest::collection::vec` and `super::Line`.
 
+Slice 3:
+
+- `ExitWith::try_from` trims spaces and tabs around the number, takes a sign, and parses it as an `i64` before wrapping it with `rem_euclid(256)`. bash, zsh and dash all take `+5`, `' 5'` and `'5 '` as 5, and bash refuses anything past 64 bits, so `exit 99999999999999999999` is `numeric argument required`. `--` gets no special meaning: bash and zsh read `exit --` as a bare `exit`, dash calls it an illegal number, and tarnish reports it like any other non-number.
+- ~~An empty folder name, from `cd ''` or a bare `cd` with `HOME` set to the empty string, stays put with status 0, as bash, zsh and dash all do. `set_current_dir("")` would fail with `No such file or directory`.~~ (A-6) An empty `HOME` stays put with status 0, as bash, zsh and dash all do; `cd ''` goes to the OS, which refuses it with `No such file or directory`, as POSIX requires.
+- `pwd` has two messages of its own, in bash's shape: `pwd: write error: {reason}` when stdout can't be written (bash 3.2 prints `pwd: write error: Broken pipe`), and `pwd: error retrieving current directory: {reason}` when `env::current_dir()` fails, such as after the folder was removed. bash, zsh and dash print the path they remember there; tarnish keeps no path, which follows from the physical `pwd` in Non-goals.
+- `main` returns from inside the loop on `Flow::Exit`.
+- The smoke test's `run` creates its folder and hands it to `run_in(dir, script)`, so the `cd /tmp`, `pwd`, `cd`, `pwd`, `exit 3` check can build the folder's canonical path. That check sits after the loop, like `ls | wc`. The `cd /nope` case is the product paper's piped example, which needs no run-time value.
+- With no table case left that builds its output at run time, `Case.stdout` is `&'static str` like `stderr`. Each `exit` check is followed by `echo after`, so it fails if `exit` doesn't end the loop, and `exit abc` on its own line pins its status 2 (found in review: a later line had hidden both).
+- `pwd` writes the path's bytes with `write_all` instead of `writeln!` with `display()`, which would swap a folder name that isn't UTF-8 for replacement characters (FR-020: as the OS reports it). Found in review. macOS refuses such names, so it was checked by reading, not by a run.
+
 ## Amendments
 
 ### A-8 (2026-12-07): slice 4's review fixes

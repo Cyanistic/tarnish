@@ -1,5 +1,6 @@
 //! tarnish: a small interactive shell.
 
+mod builtin;
 mod command;
 mod error;
 mod input;
@@ -15,8 +16,9 @@ use crate::input::{Input, Next};
 use crate::line::Line;
 
 /// Owns the input and the last status, the only state tarnish keeps. Each line
-/// goes through `run_line`; `Next::End` ends the loop, and returning is the one
-/// way tarnish ends (FR-002). A line that isn't valid UTF-8 fails on its own (D-4).
+/// goes through `run_line`; `Flow::Exit` and `Next::End` end the loop, and returning
+/// is the one way tarnish ends (FR-002, FR-021). A line that isn't valid UTF-8 fails
+/// on its own (D-4).
 fn main() -> ExitCode {
     let mut input = match Input::open() {
         Ok(input) => input,
@@ -35,6 +37,7 @@ fn main() -> ExitCode {
         };
         last = match outcome {
             Ok(Flow::Continue(status)) => status,
+            Ok(Flow::Exit(status)) => return ExitCode::from(status),
             Err(e) => {
                 report(&e);
                 e.code().status()
@@ -51,7 +54,7 @@ fn run_line(text: &str, last: u8) -> Result<Flow, AppError> {
         return Ok(Flow::Continue(last));
     };
     let command = Command::resolve(words)?;
-    command.run()
+    command.run(last)
 }
 
 /// `tarnish: {e}` on stderr (FR-027). A failed write is skipped, as bash and zsh

@@ -2,7 +2,7 @@
 
 tarnish is a small shell written in Rust. The goal is a shell that runs any program on your `PATH`, has `cd`, `pwd` and `exit` built in, and acts like bash while it does it, so your bash habits keep working.
 
-It's still early. Right now it reads commands from a pipe, one line at a time, and runs each one as a program, with bash's quoting rules for splitting the line into words. There's no prompt and no builtins yet.
+It's still early. Right now it reads commands from a pipe, one line at a time, splits each line into words with bash's quoting rules, and runs it as a program or as one of the builtins. There's no prompt yet.
 
 ## Building and running
 
@@ -63,6 +63,36 @@ status 2
 Everything else is plain text for now. tarnish doesn't do pipes or variables yet, so `ls | wc` runs `ls` with `|` and `wc` as its two arguments, and `echo $HOME` prints `$HOME`. bash does the same with any character it doesn't give a meaning to, so when pipes or variables show up later, nothing has to be undone first.
 
 The splitting is written with [winnow](https://crates.io/crates/winnow), one small parser per rule, so the code reads pretty much like the rules above. I checked it against bash by generating a few thousand random lines out of `a`, spaces, tabs, quotes and backslashes and running each one through bash and through tarnish. They printed the same thing every time, or both failed with the same status.
+
+## Builtins
+
+`cd`, `pwd` and `exit` are built in, and they win over anything with the same name on your `PATH`, same as in bash.
+
+```sh
+printf 'cd /usr\ncd /nope\npwd\nexit 3\n' | target/debug/tarnish; echo "status $?"
+```
+
+```text
+tarnish: cd: /nope: No such file or directory
+/usr
+status 3
+```
+
+A `cd` that fails leaves you where you were, and `cd` on its own goes to `$HOME`. There's no `~` or `cd -` yet, so `cd ~` looks for a folder that's actually named `~`, which usually isn't there.
+
+`pwd` prints the path the OS hands back, with symlinks resolved. On a Mac `/tmp` is a link to `/private/tmp`, so after `cd /tmp` tarnish prints `/private/tmp` where bash prints `/tmp`. bash keeps its own copy of the path you typed to show you, and tarnish doesn't keep the current folder anywhere, it just asks the OS every time.
+
+`exit` ends tarnish with the last status, or with the number you give it wrapped into 0 to 255 like bash does it, so `exit 300` gives 44 and `exit -1` gives 255. If the argument isn't a number, bash, zsh and dash all do something different. tarnish prints bash's error, sets the status to 2 and keeps reading, so a typo doesn't end the session.
+
+```sh
+printf 'exit abc\necho still here\n' | target/debug/tarnish; echo "status $?"
+```
+
+```text
+tarnish: exit: abc: numeric argument required
+still here
+status 0
+```
 
 ## Tests
 
