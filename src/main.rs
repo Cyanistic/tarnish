@@ -16,9 +16,9 @@ use crate::input::{Input, Next};
 use crate::line::Line;
 
 /// Owns the input and the last status, the only state tarnish keeps. Each line
-/// goes through `run_line`; `Flow::Exit` and `Next::End` end the loop, and returning
-/// is the one way tarnish ends (FR-002, FR-021). A line that isn't valid UTF-8 fails
-/// on its own (D-4).
+/// goes through `run_line`; `Flow::Exit`, `Next::End` and an error that
+/// `Input::ends_at` picks end the loop, and returning is the one way tarnish ends
+/// (FR-002, FR-021). A line that isn't valid UTF-8 fails on its own (D-4).
 fn main() -> ExitCode {
     let mut input = match Input::open() {
         Ok(input) => input,
@@ -40,6 +40,9 @@ fn main() -> ExitCode {
             Ok(Flow::Exit(status)) => return ExitCode::from(status),
             Err(e) => {
                 report(&e);
+                if input.ends_at(e.code()) {
+                    return ExitCode::from(e.code().status());
+                }
                 e.code().status()
             }
         };

@@ -52,7 +52,7 @@ impl TryFrom<&[String]> for CdTarget {
 }
 
 /// `[]` is `LastStatus`, `[n]` is `Status`. A non-number is a `Usage` error (2) and
-/// more arguments a `Failed` one (1), and tarnish keeps running (FR-022).
+/// more arguments `ExitTooMany` (1). Piped input ends at either (FR-022).
 impl TryFrom<&[String]> for ExitWith {
     type Error = AppError;
 
@@ -67,7 +67,7 @@ impl TryFrom<&[String]> for ExitWith {
                 )),
                 Err(_) => Err(err!(Usage, "exit: {n}: numeric argument required")),
             },
-            _ => Err(err!(Failed, "exit: too many arguments")),
+            _ => Err(err!(ExitTooMany, "exit: too many arguments")),
         }
     }
 }

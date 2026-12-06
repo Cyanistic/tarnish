@@ -2,7 +2,7 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::os::fd::AsFd;
 
-use crate::error::{AppError, err, reason};
+use crate::error::{AppError, ErrorCode, err, reason};
 
 /// Where lines come from, decided once at start.
 pub enum Input {
@@ -15,8 +15,7 @@ pub enum Input {
 /// What one read gave back.
 pub enum Next {
     Line(String),
-    /// The end of piped input. A failed read counts as the end too, as it does
-    /// in bash, zsh and dash.
+    /// The end of piped input.
     End,
 }
 
@@ -30,17 +29,31 @@ impl Input {
         Ok(Self::Pipe(File::from(stdin)))
     }
 
-    /// Waits for the next line. An `Err` is one bad line, and the next read goes on;
-    /// a failed read is `Next::End`.
+    /// Waits for the next line. An `Err` is one bad line, or input that can't be
+    /// read (`Unreadable`); `ends_at` says which of them end tarnish.
     pub fn read(&mut self) -> Result<Next, AppError> {
         match self {
             Self::Pipe(pipe) => read_piped(pipe),
         }
     }
+
+    /// Whether tarnish ends at an error with this code instead of reading on (POSIX
+    /// 2.8.1). Input that can't be read ends any shell. Piped input is a script, and
+    /// a script also ends at a line that doesn't parse and at a failed `exit`, the
+    /// one special builtin tarnish has (FR-002, FR-022, FR-031).
+    pub fn ends_at(&self, code: ErrorCode) -> bool {
+        match self {
+            Self::Pipe(_) => matches!(
+                code,
+                ErrorCode::Usage | ErrorCode::ExitTooMany | ErrorCode::Unreadable
+            ),
+        }
+    }
 }
 
 /// One piped line, read a byte at a time up to its `\n`. A line that isn't valid
-/// UTF-8, or that holds a NUL byte, is an error for that line only (D-4, A-4).
+/// UTF-8, or that holds a NUL byte, is an error for that line only (D-4, A-4). A
+/// failed read is `Unreadable`.
 fn read_piped(pipe: &File) -> Result<Next, AppError> {
     let mut line = Vec::new();
     #[expect(
@@ -55,8 +68,9 @@ fn read_piped(pipe: &File) -> Result<Next, AppError> {
             Ok(None) if line.is_empty() => return Ok(Next::End),
             // The last line may end without a `\n`.
             Ok(None) => break,
-            // bash, zsh and dash all stop quietly here, with the last status.
-            Err(_) => return Ok(Next::End),
+            // POSIX asks for a message and 128 here (2.8.1, and `sh`, EXIT STATUS),
+            // where bash, zsh and dash stop quietly.
+            Err(e) => return Err(err!(Unreadable, "reading input: {}", reason(&e))),
         }
     }
     // POSIX: shell input "shall consist of characters and shall not contain the NUL

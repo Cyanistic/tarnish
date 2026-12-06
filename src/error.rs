@@ -6,23 +6,30 @@ use nix::errno::Errno;
 /// Why something failed. The status follows from it, in one table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorCode {
-    /// 1: a builtin failed, or input couldn't be read.
+    /// 1: `cd` or `pwd` failed, a line wasn't text, or starting failed.
     Failed,
-    /// 2: a malformed line, or `exit` with a bad argument (FR-010, FR-022).
+    /// 1: `exit` with more than one argument (FR-022). Unlike `Failed`, it ends
+    /// piped input (`Input::ends_at`).
+    ExitTooMany,
+    /// 2: a malformed line, or `exit` with an argument that isn't a number (FR-010,
+    /// FR-022).
     Usage,
     /// 126: found, but can't be run (FR-017).
     CannotRun,
     /// 127: not found (FR-017).
     NotFound,
+    /// 128: input couldn't be read (FR-031).
+    Unreadable,
 }
 
 impl ErrorCode {
     pub fn status(self) -> u8 {
         match self {
-            Self::Failed => 1,
+            Self::Failed | Self::ExitTooMany => 1,
             Self::Usage => 2,
             Self::CannotRun => 126,
             Self::NotFound => 127,
+            Self::Unreadable => 128,
         }
     }
 }
