@@ -1,0 +1,28 @@
+# Spec Delta
+
+## Purpose
+
+Running lines that arrive through a pipe or file instead of a terminal: no prompt, every line in order, and the rest of the input left for the programs tarnish starts.
+
+## ADDED Requirements
+
+### Requirement: Piped lines run in order without a prompt
+When stdin is not a terminal, tarnish SHALL show no prompt and do no line editing. It SHALL run each line in order, keep going after a line fails, and at the end of input exit with the last status.
+
+#### Scenario: A script with a failure in the middle
+- **WHEN** `printf 'cd /usr\ncd /nope\npwd\nfalse\n'` is piped into tarnish
+- **THEN** stderr shows `tarnish: cd: /nope: No such file or directory`, stdout shows `/usr`, no prompt appears, and tarnish exits with status 1
+
+### Requirement: tarnish reads no further than the line it runs
+When reading from a pipe, tarnish SHALL read no further than the end of the line it is about to run, so a program it starts reads the lines that follow.
+
+#### Scenario: A program reads the next line
+- **WHEN** the lines `sh -c 'read x; echo got:$x'` and `payload` are piped into tarnish
+- **THEN** it prints `got:payload`, and tarnish never runs `payload` as a command
+
+### Requirement: A line that isn't valid UTF-8 fails on its own
+A piped line that isn't valid UTF-8 SHALL run nothing, SHALL report `tarnish: input is not valid UTF-8`, and SHALL set the last status to 1. The lines after it SHALL still run.
+
+#### Scenario: A bad byte in one line
+- **WHEN** a line holding the byte `0xFF`, then `echo next`, are piped into tarnish
+- **THEN** stderr shows `tarnish: input is not valid UTF-8` and stdout shows `next`
