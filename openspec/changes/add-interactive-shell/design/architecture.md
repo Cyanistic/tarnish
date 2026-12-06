@@ -1,6 +1,6 @@
 # add-interactive-shell: architecture
 
-Status: Locked on 2026-12-05 (Plannotator, "LGTM"), amended through A-2.
+Status: Locked on 2026-12-05 (Plannotator, "LGTM"), amended through A-3.
 
 ## Summary
 
@@ -173,7 +173,7 @@ Shapes 2 and 3 make the deeper pit: a program that wasn't found can't reach `run
 | `run` never meets a program that wasn't found | type: `Program`'s fields are private and only `resolve` builds one |
 | builtin arguments are valid before anything runs | type: `CdTarget` and `ExitWith` come out of `TryFrom`; a bare `cd` or `exit` is `CdTarget::Home` or `ExitWith::LastStatus`, never a `None` |
 | every io error carries what tarnish was doing and the path | type: `AppError` has no `From<io::Error>`, so `?` on an io result won't compile until the context is attached. The wording itself is `unenforced`. |
-| every error is printed once, with the prefix, on stderr | lint: clippy's `print_stderr`, with a single `#[expect]` at the report in the main loop |
+| every error is printed once, with the prefix, on stderr | ~~lint: clippy's `print_stderr`, with a single `#[expect]` at the report in the main loop~~ (A-3) lint: clippy's `print_stderr` refuses `eprintln!` and `disallowed-methods` refuses `std::io::stderr`, with a single `#[expect]` at the report in the main loop. A write that fails is skipped and tarnish keeps going. |
 | the last status has one writer | boundary: only the main loop holds it; ~~`run` returns a `Flow` instead of writing it~~ (A-1) `run_line` returns `Result<Flow, AppError>` instead of writing it |
 | the current folder and `PWD` are never stored | derived: asked from the OS each time; `PWD` is set per program with `Command::env` |
 | `HOME` unset stays unset | lint: `clippy.toml` `disallowed-methods` refuses `std::env::home_dir`, naming `std::env::var_os("HOME")` |
@@ -196,7 +196,7 @@ Shapes 2 and 3 make the deeper pit: a program that wasn't found can't reach `run
 9. **`HOME` read with `std::env::var_os`.** Rejected: `std::env::home_dir` (falls back to the password file).
 10. **The `PATH` search written in tarnish,** with `std::env::split_paths` and file metadata, (A-1) plus `nix::unistd::access` to ask whether this user may run each match. Rejected: the `which` crate (`AGENTS.md:9` counts this as tarnish's own).
 11. **`Input` as an enum of two sources.** Rejected: a trait. The two sources are known and fixed, so dynamic dispatch would buy nothing.
-12. **Ship's lints and a pinned toolchain,** plus five that hold this paper's invariants: `unsafe_code = "forbid"`, clippy's `print_stderr` and `print_stdout`, `disallowed-methods` for `std::env::home_dir`, and `struct_excessive_bools` with `fn_params_excessive_bools` at a limit of 0. The toolchain is pinned to 1.100.0. Rejected: rules in prose only, and the bool lints for Ship too, where they flag about ten real yes/no settings.
+12. **Ship's lints and a pinned toolchain,** plus five that hold this paper's invariants: `unsafe_code = "forbid"`, clippy's `print_stderr` and `print_stdout`, `disallowed-methods` for `std::env::home_dir`, and `struct_excessive_bools` with `fn_params_excessive_bools` at a limit of 0. The toolchain is pinned to 1.100.0. Rejected: rules in prose only, and the bool lints for Ship too, where they flag about ten real yes/no settings. (A-3) `disallowed-methods` also refuses `std::io::stderr`, so the report writes with `writeln!` instead of `eprintln!`, which panics when stderr is a pipe nobody reads.
 13. (A-2) **Piped input read one byte at a time** from a duplicate of stdin (`as_fd().try_clone_to_owned()`, made into a `File`), stopping at each newline. The duplicate shares its read position with the stdin each program inherits, so the program starts right after tarnish's line. Rejected: `io::stdin().lines()` (its buffer reads ahead), reading a block and seeking back (a pipe can't seek), and wrapping fd 0 in a `File` directly (`unsafe`).
 
 ## Risks and unknowns
@@ -210,6 +210,10 @@ Shapes 2 and 3 make the deeper pit: a program that wasn't found can't reach `run
 - **Builtins inside pipelines.** bash runs a builtin in a pipeline in a separate process. That choice belongs to the pipes feature and is out of scope here.
 
 ## Amendments
+
+### A-3 (2026-12-06): a failed write to stderr doesn't stop tarnish
+
+The slice 1 review found that `eprintln!` panics when stderr is a pipe nobody reads, so tarnish died with status 101 on its next error. Probed: bash and zsh skip the failed write and keep going, dash dies of SIGPIPE. The report now writes with `writeln!` and skips a failed write, and `disallowed-methods` refuses `std::io::stderr` outside it, so the one-place rule stays held by a lint. Approved in chat: "sounds good with your thing. i agree with your uestion!". Touches the printing invariant and decision 12.
 
 ### A-2 (2026-12-05): a program can read the rest of a piped script
 
