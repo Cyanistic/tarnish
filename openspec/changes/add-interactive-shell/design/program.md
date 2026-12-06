@@ -736,6 +736,11 @@ Slice 3:
 - With no table case left that builds its output at run time, `Case.stdout` is `&'static str` like `stderr`. Each `exit` check is followed by `echo after`, so it fails if `exit` doesn't end the loop, and `exit abc` on its own line pins its status 2 (found in review: a later line had hidden both).
 - `pwd` writes the path's bytes with `write_all` instead of `writeln!` with `display()`, which would swap a folder name that isn't UTF-8 for replacement characters (FR-020: as the OS reports it). Found in review. macOS refuses such names, so it was checked by reading, not by a run.
 
+POSIX's error rules (A-6):
+
+- `exit abc` followed by `echo next` now pins the message, the status 2 and the stop in one smoke case, so the case with `exit abc` on its own line went away.
+- `Input::ends_at` matches only on `Pipe` for now; slice 4's `Terminal` arm answers yes for `Unreadable` alone.
+
 ## Amendments
 
 ### A-8 (2026-12-07): slice 4's review fixes

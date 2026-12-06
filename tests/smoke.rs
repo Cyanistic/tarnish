@@ -93,12 +93,12 @@ fn piped_p1_scenarios_match_bash() {
             stderr: "tarnish: unclosed single quote\n",
             status: 2,
         },
-        // The next line still runs.
+        // From a pipe, tarnish stops there, as POSIX requires of a script (FR-002).
         Case {
             script: "echo \"abc\necho next\n",
-            stdout: "next\n",
+            stdout: "",
             stderr: "tarnish: unclosed double quote\n",
-            status: 0,
+            status: 2,
         },
         Case {
             script: "echo $HOME\n",
@@ -113,19 +113,19 @@ fn piped_p1_scenarios_match_bash() {
             stderr: "",
             status: 1,
         },
-        // A bad `exit` argument sets 2 (FR-022)...
+        // A bad `exit` argument sets 2, and piped input ends there (FR-022)...
         Case {
-            script: "exit abc\n",
+            script: "exit abc\necho next\n",
             stdout: "",
             stderr: "tarnish: exit: abc: numeric argument required\n",
             status: 2,
         },
-        // ...and the next line still runs.
+        // ...and so do more arguments than one, with 1.
         Case {
-            script: "exit abc\necho next\n",
-            stdout: "next\n",
-            stderr: "tarnish: exit: abc: numeric argument required\n",
-            status: 0,
+            script: "exit 1 2\necho next\n",
+            stdout: "",
+            stderr: "tarnish: exit: too many arguments\n",
+            status: 1,
         },
         // A failed `cd` leaves the folder where it was (FR-019).
         Case {
