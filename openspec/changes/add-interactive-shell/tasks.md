@@ -4,15 +4,16 @@ The groups follow `design/program.md`'s build order, one group per slice. Each s
 
 ## 1. Run a program from piped input
 
-- [ ] 1.1 Run `git init`, commit the papers, `AGENTS.md`, `docs/` and `.agents/` to the main branch, and commit `prototype/` to a throwaway branch `prototype/shape-2` with a note of what it settled; verify `git ls-tree main` has no `prototype/` and the branch has it
+- [x] 1.1 Run `git init`, commit the papers, `AGENTS.md`, `docs/` and `.agents/` to the main branch, and commit `prototype/` to a throwaway branch `prototype/shape-2` with a note of what it settled; verify `git ls-tree main` has no `prototype/` and the branch has it
 - [ ] 1.2 Add `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `clippy.toml`, `.gitignore` and `.github/workflows/ci.yml` with the settings in `program.md`; verify `cargo fmt --check` and `cargo clippy --all-targets --locked -- -D warnings` pass
-- [ ] 1.3 Once Cyan approves creating the GitHub repository (D-7), create it and push; verify the CI run passes on `ubuntu-24.04` and `macos-15`
+- [ ] 1.3 Create the branch `add-interactive-shell` from `main`; every slice is one commit on it, and the papers stay on `main` (A-2); verify `git branch --show-current` prints `add-interactive-shell`
 - [ ] 1.4 Write `src/error.rs` (`ErrorCode::status`, `AppError` without `From<io::Error>`, `err!`, `reason`); verify that a `?` on an `io::Result` inside a function returning `AppError` fails to compile, then remove the attempt
 - [ ] 1.5 Write `src/input.rs` with `Input::Pipe` (a duplicate of stdin read one byte at a time; a line that isn't valid UTF-8 fails on its own) and `src/main.rs` (the loop, `run_line`, `report`); verify `printf '\n  \n' | tarnish; echo $?` prints only `0`
 - [ ] 1.6 Write `src/line.rs` with `Line`, `FromStr`, and the `words`, `word`, `bare` and `blanks` rules; verify `printf 'printf [%%s] a  b\n' | tarnish` prints `[a][b]`
 - [ ] 1.7 Write `src/command.rs` (`Command::Program`, `resolve`, `run`, `Flow`) and `src/program.rs` (`find`, `at`, `on_path` with `access`, `./` for an empty `PATH` entry, `/usr/bin:/bin` when `PATH` is unset, `run` with argv[0] as typed and `PWD`); verify with a probe against bash: `nosuchcmd` (127), `./nope` (127), a file without execute permission (126), the only `PATH` match not executable (full path, 126), a mode-`0001` file skipped for a later match, a directory (126), `./closed/x` (126), an empty `PATH` entry, `PATH` unset, and a program ended by `TERM` (143)
 - [ ] 1.8 Write `tests/smoke.rs` with the `Case` table and cases for running a program, `nosuchcmd`, a file without execute permission, a directory, and `head -n 1` followed by `payload` printing `payload`; verify `cargo test --locked` passes, and that the `head -n 1` case fails when `Input::Pipe` is temporarily switched to `io::stdin().lines()` (clippy refuses that too), then restore
 - [ ] 1.9 Start `README.md` in Cyan's voice: what tarnish does so far and how to build and run it; verify every command in it runs as written
+- [ ] 1.10 Commit slice 1, push the branch, and open one draft pull request into `main` for the whole change; verify CI passes on `ubuntu-24.04` and `macos-15`
 
 ## 2. Quoting
 
@@ -36,7 +37,7 @@ The groups follow `design/program.md`'s build order, one group per slice. Each s
 - [ ] 4.2 Add `start` to `src/main.rs`: install the Ctrl-C guard before `Input::open`, and end with status 1 if either fails (D-3); verify with the pseudo-terminal probe that Ctrl-C during `sleep 30` stops `sleep`, tarnish stays, and the prompt shows `[130]`
 - [ ] 4.3 Finish `README.md`: what tarnish does, how to build and run it, how it is designed, and what Cyan would add next, naming every feature in `product.md`'s first non-goal; Cyan rewrites the design and "what I'd add next" sections in his own words; verify it against FR-029
 - [ ] 4.4 Final pass: a fresh probe across every P1 and P2 scenario, and SC-002's script comparing stdout, stderr and status with bash for every behavior where bash, zsh and dash agree; verify everything matches except the expected `pwd` through a symlink, then delete the probe
-- [ ] 4.5 Push and verify CI passes on Linux and macOS on the commit to share (SC-004)
+- [ ] 4.5 Push slice 4, mark the pull request ready, and verify CI passes on Linux and macOS on its last commit (SC-004); Cyan reviews and merges it
 
 ## Workflow follow-up
 

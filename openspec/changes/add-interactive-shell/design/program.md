@@ -1,6 +1,6 @@
 # add-interactive-shell: program
 
-Status: Locked on 2026-12-05 (Plannotator, "LGTM"), amended through A-1.
+Status: Locked on 2026-12-05 (Plannotator, "LGTM"), amended through A-2.
 
 ## Summary
 
@@ -592,12 +592,12 @@ D-1 to D-7 settled as recommended in chat on 2026-12-05: "i agree with your sugg
 4. **D-4: a piped line that isn't valid UTF-8 fails on its own.** The message is `tarnish: input is not valid UTF-8`, with status 1, and the next line still runs (FR-002). The other choice is replacing the bad bytes, which would hand the program different bytes than the user wrote. Recommendation: fail that line.
 5. **D-5: Ctrl-D's `exit` goes to stderr.** That's where bash writes it, checked through a pseudo-terminal, so `tarnish > out.txt` doesn't put `exit` in the file. Recommendation: stderr.
 6. **D-6: README authorship.** Each slice updates the README for what it changed, written in Cyan's voice (the `style` skill's voice reference). Slice 4 drafts the design section and "what I'd add next", and Cyan rewrites them before sharing. Recommendation: as written.
-7. **D-7: create the GitHub repository before slice 1.** That way CI checks every slice on Linux, which is the only place Linux runs. Creating it is outward-facing, so it waits on Cyan's go-ahead, and whether it starts public or private is his call. Recommendation: create it before slice 1.
+7. **D-7: create the GitHub repository before slice 1.** That way CI checks every slice on Linux, which is the only place Linux runs. Creating it is outward-facing, so it waits on Cyan's go-ahead, and whether it starts public or private is his call. Recommendation: create it before slice 1. (A-2) Settled: created before slice 1 and made public. This change's code goes into `main` through one pull request from the branch `add-interactive-shell`, one commit per slice.
 8. **D-8: one permanent property test on the lexer,** added in chat after the draft: any words, each quoted one of three ways, parse back unchanged. It covers the cases the table can't predict, and unlike a comparison with bash it keeps holding when a later feature gives `|` or `$` a meaning. A throwaway comparison with bash on random lines still runs in slice 2. Settled in chat: "perfect! go for it!".
 
 ## Build order
 
-Before slice 1: `git init`, commit the papers, `AGENTS.md`, `docs/` and `.agents/`, then commit `prototype/` to a throwaway branch (`prototype/shape-2`) with a note of what it settled, and keep it out of the main branch. Push only once D-7 is settled.
+Before slice 1: `git init`, commit the papers, `AGENTS.md`, `docs/` and `.agents/`, then commit `prototype/` to a throwaway branch (`prototype/shape-2`) with a note of what it settled, and keep it out of the main branch. ~~Push only once D-7 is settled.~~ (A-2) Done and pushed on 2026-12-06.
 
 Each slice ends with `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings` and `cargo test --locked` passing locally, then CI passing on both systems once the repository exists. Each probe is a throwaway script that drives the real binary and compares it with bash, and it is deleted afterwards. Behavior a user can see lands together with its README update.
 
@@ -630,6 +630,10 @@ Each slice ends with `cargo fmt --check`, `cargo clippy --all-targets --locked -
 None yet.
 
 ## Amendments
+
+### A-2 (2026-12-06): a public repository, and one pull request for the code
+
+The repository was created before slice 1, as D-7 recommended, and made public. Each slice is one commit on the branch `add-interactive-shell`, pushed so CI checks it on both systems, and one pull request carries them all into `main` for Cyan to merge. The pull request holds only what applying this change adds; the papers and setup went straight to `main`. Approved in chat: "make it public! and the pr is only for the code we're gonna add from applying the change, not everything else". Touches D-7, Build order.
 
 ### A-1 (2026-12-06): the fuzz probe leaves out `$` and `|`
 
