@@ -26,3 +26,10 @@ A piped line that isn't valid UTF-8 SHALL run nothing, SHALL report `tarnish: in
 #### Scenario: A bad byte in one line
 - **WHEN** a line holding the byte `0xFF`, then `echo next`, are piped into tarnish
 - **THEN** stderr shows `tarnish: input is not valid UTF-8` and stdout shows `next`
+
+### Requirement: A line with a NUL byte fails on its own
+A piped line holding a NUL byte SHALL run nothing, SHALL report `tarnish: input has a NUL byte`, and SHALL set the last status to 1. The lines after it SHALL still run.
+
+#### Scenario: A NUL byte in one line
+- **WHEN** a line holding the byte `0x00`, then `echo next`, are piped into tarnish
+- **THEN** stderr shows `tarnish: input has a NUL byte` and stdout shows `next`
