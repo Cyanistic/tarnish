@@ -7,7 +7,7 @@ What the builtins `cd`, `pwd` and `exit` do with their arguments, how each one f
 ## ADDED Requirements
 
 ### Requirement: cd changes the current directory
-`cd DIR` SHALL change tarnish's current directory to DIR and set the status to 0. Programs tarnish starts afterwards SHALL see the new directory, as the OS reports it, in the `PWD` environment variable.
+`cd DIR` SHALL change tarnish's current directory to DIR and set the status to 0. Programs tarnish starts afterwards SHALL see the new directory, as the OS reports it, in the `PWD` environment variable. A first argument `--` SHALL be dropped, as POSIX's utility syntax guidelines require.
 
 #### Scenario: Changing directory
 - **WHEN** the user enters `cd /usr`, then `pwd`
@@ -17,16 +17,25 @@ What the builtins `cd`, `pwd` and `exit` do with their arguments, how each one f
 - **WHEN** the user enters `cd /usr`, then `printenv PWD`
 - **THEN** it prints `/usr`
 
+#### Scenario: A first --
+- **WHEN** the user enters `cd -- /usr`, then `pwd`
+- **THEN** it prints `/usr`
+
 ### Requirement: cd alone goes home
-`cd` with no argument SHALL change to the directory in `HOME`.
+`cd` with no argument SHALL change to the directory in `HOME`. When `HOME` is set but empty, it SHALL do nothing and set the status to 0, as bash, zsh and dash do; POSIX leaves this case to the shell.
 
 #### Scenario: Bare cd
 - **GIVEN** `HOME` is `/Users/someone`
 - **WHEN** the user enters `cd`, then `pwd`
 - **THEN** it prints `/Users/someone`
 
+#### Scenario: HOME empty
+- **GIVEN** `HOME` is set to the empty string and the current directory is `/usr`
+- **WHEN** the user enters `cd`, then `pwd`
+- **THEN** it prints `/usr`, and nothing is reported
+
 ### Requirement: cd failures leave the directory unchanged
-`cd` SHALL fail with status 1 and leave the current directory unchanged when `HOME` is unset (bare `cd`), when DIR can't be entered (the message carries the OS's reason), or when given more than one argument.
+`cd` SHALL fail with status 1 and leave the current directory unchanged when `HOME` is unset (bare `cd`), when DIR is empty (POSIX requires this) or can't be entered (the message carries the OS's reason), or when given more than one argument.
 
 #### Scenario: A missing directory
 - **WHEN** the user enters `cd /nope`
@@ -35,6 +44,10 @@ What the builtins `cd`, `pwd` and `exit` do with their arguments, how each one f
 #### Scenario: Not a directory
 - **WHEN** the user enters `cd /etc/hosts`
 - **THEN** stderr shows `tarnish: cd: /etc/hosts: Not a directory` and the last status is 1
+
+#### Scenario: An empty name
+- **WHEN** the user enters `cd ''`
+- **THEN** stderr shows `tarnish: cd: : No such file or directory`, the last status is 1, and the directory is unchanged
 
 #### Scenario: HOME unset
 - **GIVEN** `HOME` is unset
@@ -46,7 +59,7 @@ What the builtins `cd`, `pwd` and `exit` do with their arguments, how each one f
 - **THEN** stderr shows `tarnish: cd: too many arguments` and the last status is 1
 
 ### Requirement: pwd prints the current directory
-`pwd` SHALL print the current directory as the OS reports it, with symlinks resolved. Given any argument, it SHALL fail with status 1.
+`pwd` SHALL print the current directory as the OS reports it, with symlinks resolved. Given any argument other than a first `--`, it SHALL fail with status 1.
 
 #### Scenario: The OS's path
 - **WHEN** the user enters `cd /tmp`, then `pwd` on macOS
@@ -55,6 +68,10 @@ What the builtins `cd`, `pwd` and `exit` do with their arguments, how each one f
 #### Scenario: An argument
 - **WHEN** the user enters `pwd x`
 - **THEN** stderr shows `tarnish: pwd: too many arguments` and the last status is 1
+
+#### Scenario: A first --
+- **WHEN** the user enters `cd /usr`, then `pwd --`
+- **THEN** it prints `/usr`
 
 #### Scenario: Output that can't be written
 - **WHEN** tarnish's stdout is a closed pipe and the user enters `pwd`
@@ -76,13 +93,19 @@ What the builtins `cd`, `pwd` and `exit` do with their arguments, how each one f
 - **WHEN** the user enters `exit -1`
 - **THEN** tarnish ends with status 255
 
-### Requirement: A bad exit argument keeps tarnish running
-`exit` with an argument that isn't a whole number, or with more than one argument, SHALL report an error, set the status to 2, and leave tarnish running.
+### Requirement: A bad exit argument is an error
+`exit` with an argument that isn't a whole number SHALL report an error and set the status to 2. `exit` with more than one argument SHALL report an error and set the status to 1. At a terminal tarnish SHALL keep running; from a pipe it SHALL end with that status, as POSIX requires of a non-interactive shell.
 
 #### Scenario: Not a number
+- **GIVEN** stdin is a terminal
 - **WHEN** the user enters `exit abc`
 - **THEN** stderr shows `tarnish: exit: abc: numeric argument required`, the last status is 2, and tarnish reads the next line
 
 #### Scenario: Too many arguments
+- **GIVEN** stdin is a terminal
 - **WHEN** the user enters `exit 1 2`
-- **THEN** stderr shows `tarnish: exit: too many arguments`, the last status is 2, and tarnish reads the next line
+- **THEN** stderr shows `tarnish: exit: too many arguments`, the last status is 1, and tarnish reads the next line
+
+#### Scenario: From a pipe
+- **WHEN** `printf 'exit abc\necho next\n'` is piped into tarnish
+- **THEN** stderr shows `tarnish: exit: abc: numeric argument required`, stdout shows nothing, and tarnish exits with status 2

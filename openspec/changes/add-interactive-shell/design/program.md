@@ -1,6 +1,6 @@
 # add-interactive-shell: program
 
-Status: Locked on 2026-12-05 (Plannotator, "LGTM"), amended through A-5.
+Status: Locked on 2026-12-05 (Plannotator, "LGTM"), amended through A-6.
 
 ## Summary
 
@@ -171,8 +171,9 @@ use crate::input::{Input, Next};
 use crate::line::Line;
 
 /// Owns the input and the last status, the only state tarnish keeps. Each line
-/// goes through `run_line`; `Flow::Exit`, `Next::End` and a failed read end the
-/// loop, and returning is the one way tarnish ends (FR-002, FR-021).
+/// goes through `run_line`; `Flow::Exit`, `Next::End` and an error that
+/// `Input::ends_at` picks (A-6) end the loop, and returning is the one way tarnish
+/// ends (FR-002, FR-021).
 fn main() -> ExitCode;
 
 /// Installs the Ctrl-C guard (a handler that does nothing, decision 6), then opens
@@ -198,7 +199,7 @@ use std::os::fd::AsFd;
 use rustyline::error::ReadlineError;
 use rustyline::{Config, DefaultEditor};
 
-use crate::error::{AppError, err, reason};
+use crate::error::{AppError, ErrorCode, err, reason};
 
 /// Where lines come from, decided once at start.
 pub enum Input {
@@ -226,12 +227,20 @@ impl Input {
     /// `Terminal` when stdin is a terminal, otherwise `Pipe` over
     /// `io::stdin().as_fd().try_clone_to_owned()`.
     pub fn open() -> Result<Self, AppError>;
-    /// Waits for the next line. `last` only feeds the prompt.
+    /// Waits for the next line. `last` only feeds the prompt. (A-6) An `Err` is one
+    /// bad line, or input that can't be read (`Unreadable`): at a terminal, any
+    /// rustyline error other than Ctrl-C and Ctrl-D.
     pub fn read(&mut self, last: u8) -> Result<Next, AppError>;
+
+    /// (A-6) Whether tarnish ends at an error with this code instead of reading on
+    /// (POSIX 2.8.1). Input that can't be read ends any shell. Piped input is a
+    /// script, which also ends at a line that doesn't parse and at a failed `exit`.
+    pub fn ends_at(&self, code: ErrorCode) -> bool;
 }
 
 /// One piped line, read a byte at a time up to its `\n`. A line that isn't valid
-/// UTF-8, or that holds a NUL byte, is an error for that line only (D-4, A-4).
+/// UTF-8, or that holds a NUL byte, is an error for that line only (D-4, A-4). A
+/// failed read is `Unreadable`: `reading input: {reason}` (FR-031, A-6).
 fn read_piped(pipe: &File) -> Result<Next, AppError>;
 
 /// `~/src [1] $ `, built fresh from the current folder, `HOME` and the last status (FR-024).
@@ -389,7 +398,8 @@ impl Command {
     /// Gives the words a meaning, like `File::open` builds a `File`. `cd`, `pwd` and
     /// `exit` win over `PATH` (FR-012), and their arguments are matched as slice
     /// patterns (`("pwd", [])`), the same way `CdTarget` and `ExitWith` match theirs.
-    /// Any other name is `Program::find`. Reads the filesystem; changes nothing.
+    /// (A-6) `cd`'s and `pwd`'s arguments go through `operands` first. Any other name
+    /// is `Program::find`. Reads the filesystem; changes nothing.
     pub fn resolve(words: Vec1<String>) -> Result<Self, AppError>;
 
     /// The only step with side effects.
@@ -429,20 +439,27 @@ pub enum ExitWith {
     Status(u8),
 }
 
+/// (A-6) `cd`'s and `pwd`'s arguments without a first `--`. Both follow POSIX's utility
+/// syntax guidelines, where `--` only ends the options; `exit` doesn't (POSIX 2.15),
+/// so its arguments never come through here.
+pub fn operands(args: &[String]) -> &[String];
+
 /// `[]` is `Home`, `[dir]` is `Dir`; more is `cd: too many arguments`, status 1 (FR-019).
 impl TryFrom<&[String]> for CdTarget {
     type Error = AppError;
 }
 
-/// `[]` is `LastStatus`, `[n]` is `Status`; a non-number or more arguments is a
-/// `Usage` error, and tarnish keeps running (FR-022).
+/// `[]` is `LastStatus`, `[n]` is `Status`. (A-6) A non-number is `Usage` (2) and more
+/// arguments `ExitTooMany` (1); a terminal keeps running after either, and piped
+/// input ends there (FR-022).
 impl TryFrom<&[String]> for ExitWith {
     type Error = AppError;
 }
 
 impl Builtin {
     /// `cd` changes tarnish's own folder, reading `HOME` with `env::var_os` (FR-018,
-    /// FR-019). `pwd` writes `env::current_dir()` with `writeln!`, and a failed write
+    /// FR-019). (A-6) An empty `HOME` stays put with 0, as bash, zsh and dash do; an
+    /// empty `Dir` goes to the OS, which refuses it, as POSIX requires. `pwd` writes `env::current_dir()` with `writeln!`, and a failed write
     /// is an `AppError` (FR-020). `exit` returns `Flow::Exit`.
     pub fn run(self, last: u8) -> Result<Flow, AppError>;
 }
@@ -504,14 +521,18 @@ use nix::errno::Errno;
 /// Why something failed. The status follows from it, in one table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorCode {
-    /// 1: a builtin failed, or input couldn't be read.
+    /// 1: (A-6) `cd` or `pwd` failed, a line wasn't text (D-4, A-4), or starting failed (D-3).
     Failed,
-    /// 2: a malformed line, or `exit` with a bad argument (FR-010, FR-022).
+    /// 1: (A-6) `exit` with more than one argument (FR-022).
+    ExitTooMany,
+    /// 2: a malformed line, or `exit` with (A-6) an argument that isn't a number (FR-010, FR-022).
     Usage,
     /// 126: found, but can't be run (FR-017).
     CannotRun,
     /// 127: not found (FR-017).
     NotFound,
+    /// 128: (A-6) input couldn't be read (FR-031).
+    Unreadable,
 }
 
 impl ErrorCode {
@@ -605,6 +626,7 @@ Each invariant from the architecture paper, and what holds it in the skeleton:
 | tarnish has no `unsafe` code | `unsafe_code = "forbid"` in `[lints.rust]` |
 | a bool never stands in for a missing type | the bool lints at 0 in `clippy.toml`. The skeleton has no bool field or argument. |
 | writing output can fail without a panic | `print_stdout`; `pwd` uses `writeln!` |
+| (A-6) piped input ends where POSIX ends a script | `Input::ends_at`, the one match that decides which `ErrorCode`s end tarnish; `main` asks it after `report` |
 | tarnish never reads past the line it runs | `Input::Pipe` reads a byte at a time; `clippy.toml` refuses `Stdin::lock`, `lines` and `read_line`; the smoke test's `head -n 1` case |
 | tarnish survives Ctrl-C and the program doesn't | `start` installs the guard before `Input::open`; slice 4's pseudo-terminal probe |
 
@@ -643,19 +665,25 @@ Each slice ends with `cargo fmt --check`, `cargo clippy --all-targets --locked -
    Files: `builtin.rs`, `command.rs` (`Command::Builtin`, the name match in `resolve`), `main.rs` (`Flow::Exit`), `tests/smoke.rs`, `README.md`.
    Delivers: `printf 'cd /tmp\npwd\ncd\npwd\nexit 3\n' | tarnish` prints the canonical `/tmp`, then `$HOME`, and exits 3. FR-012, FR-018 to FR-022.
    Needs: slice 1.
-   Checks: smoke cases for that script, `false` then `exit` (1), `exit abc` (message, and tarnish keeps running), `cd /nope` (message, folder unchanged), `cd ~` (plain text). A probe compared with bash: every builtin message in the product paper's Interface, `printenv PWD` after `cd`, `exit 300` and `exit -1`, and `pwd` into a closed pipe, which reports a write error instead of panicking.
+   Checks: smoke cases for that script, `false` then `exit` (1), ~~`exit abc` (message, and tarnish keeps running)~~ (A-6) `exit abc` (message, status 2), `cd /nope` (message, folder unchanged), `cd ~` (plain text). A probe compared with bash: every builtin message in the product paper's Interface, (A-6) `cd ''` (message, 1), `cd -- /usr`, `pwd --`, an empty `HOME` (stays, 0), `printenv PWD` after `cd`, `exit 300` and `exit -1`, and `pwd` into a closed pipe, which reports a write error instead of panicking.
+
+   (A-6) Then one more commit for POSIX's error rules. Files: `error.rs` (`ExitTooMany`, `Unreadable`), `input.rs` (`ends_at`, a failed read), `main.rs` (asks `ends_at`), `builtin.rs` (`exit 1 2` as `ExitTooMany`), `tests/smoke.rs`, `README.md`. Delivers: piped input ends at an unclosed quote (2), `exit abc` (2) and `exit 1 2` (1), and `tarnish < /tmp` prints `tarnish: reading input: Is a directory` and exits 128. FR-002, FR-022, FR-031. Checks: smoke cases for the unclosed quote and `exit abc` each followed by `echo next`, which no longer runs, and `exit 1 2`; a probe for the failed read.
 
 4. **The terminal, the README and the final pass.**
    Files: `input.rs` (`Terminal`, `prompt`, Ctrl-D), `main.rs` (`start` with the Ctrl-C guard), `README.md` (finished, including the design and "what I'd add next").
    Delivers: typing into tarnish in a terminal, with the prompt, editing, history and Ctrl-C behaving as in the product paper, and the README FR-029 asks for, naming every feature in the product paper's first non-goal. FR-001, FR-023 to FR-026, FR-028 to FR-030.
    Needs: slices 1 to 3. Its probes walk all of them.
-   Checks: a pseudo-terminal probe (Python's `pty`, with `pyte` to read the screen) covering the four prompt forms in Interface, Ctrl-C at the prompt (line dropped, status unchanged), Ctrl-C during `sleep 30` (prompt shows `[130]`, tarnish stays), ↑ bringing back an earlier line, ← and → moving the cursor, and Ctrl-D printing `exit` on stderr and exiting with the last status. CI can't see any of this; that is the smoke test's stated blind spot. Then the final pass: a fresh probe across every P1 and P2 scenario, SC-002's script comparing stdout, stderr and status with bash for every behavior where bash, zsh and dash agree, CI passing on the commit to share (SC-004), and a read of the README against FR-029.
+   Checks: a pseudo-terminal probe (Python's `pty`, with `pyte` to read the screen) covering the four prompt forms in Interface, Ctrl-C at the prompt (line dropped, status unchanged), Ctrl-C during `sleep 30` (prompt shows `[130]`, tarnish stays), ↑ bringing back an earlier line, ← and → moving the cursor, and Ctrl-D printing `exit` on stderr and exiting with the last status, (A-6) and tarnish staying after `exit abc`, `exit 1 2` and an unclosed quote. CI can't see any of this; that is the smoke test's stated blind spot. Then the final pass: a fresh probe across every P1 and P2 scenario, SC-002's script comparing stdout, stderr and status with bash for every behavior where bash, zsh and dash agree, CI passing on the commit to share (SC-004), and a read of the README against FR-029.
 
 ## Deviation log
 
 None yet.
 
 ## Amendments
+
+### A-6 (2026-12-06): POSIX first
+
+Follows product and architecture A-6. `ErrorCode` gains `ExitTooMany` (1) and `Unreadable` (128), `Input::ends_at` says which codes end tarnish, and `main` asks it after each `report`. `read_piped` turns a failed read into `Unreadable` instead of `Next::End`. `operands` drops a first `--` for `cd` and `pwd`, and `cd` stays put for an empty `HOME` but hands an empty `Dir` to the OS. The `cd` and `--` changes land in slice 3; the error rules land as their own commit after it. Approved in chat: "yep i agree with all of those", and "Stay put, 0" for an empty `HOME`. Touches the `main.rs`, `input.rs`, `command.rs`, `builtin.rs` and `error.rs` skeletons, Invariants, and the slice 3 and 4 checks.
 
 ### A-5 (2026-12-06): the property tests type words the way people do
 

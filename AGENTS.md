@@ -12,7 +12,7 @@ Here the domain is what the exercise is about: the command-line grammar, finding
 
 ## Behaving like a shell
 
-People type into tarnish with bash habits, so it behaves like the established shells wherever they agree. bash is the reference, with zsh and dash as second opinions, and their actual behavior, probed rather than recalled, is what counts. Where they disagree, the choice is Cyan's.
+POSIX's shell standard (`sh` and the Shell Command Language chapter, https://pubs.opengroup.org/onlinepubs/9799919799/) has the first word on how tarnish behaves, read from the spec rather than recalled. Where POSIX leaves a case unspecified or up to the implementation, tarnish behaves like the established shells wherever they agree, since people type into it with bash habits: bash is the reference, with zsh and dash as second opinions, probed rather than recalled. Where those disagree too, the choice is Cyan's. POSIX decides how what tarnish does behaves, not what it does: a feature POSIX requires that the product paper leaves out, like `cd -` or the logical `pwd`, stays out.
 
 ## Errors
 

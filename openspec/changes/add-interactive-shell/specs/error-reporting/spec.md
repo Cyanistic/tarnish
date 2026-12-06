@@ -17,6 +17,13 @@ Every error tarnish reports SHALL go to stderr as `tarnish: `, then the builtin'
 - **WHEN** the user enters `nosuchcmd`
 - **THEN** stderr shows exactly `tarnish: nosuchcmd: command not found`, and stdout shows nothing
 
+### Requirement: Input that can't be read ends tarnish
+When reading input fails, at a terminal or from a pipe, tarnish SHALL report `tarnish: reading input: ` with the OS's reason and exit with status 128, as POSIX requires.
+
+#### Scenario: stdin is a folder
+- **WHEN** tarnish runs with stdin redirected from `/tmp`
+- **THEN** stderr shows exactly `tarnish: reading input: Is a directory`, and tarnish exits with status 128
+
 ### Requirement: Piped input adds no line numbers
 Errors from piped input SHALL use the same format as at a terminal, with no line number added.
 
