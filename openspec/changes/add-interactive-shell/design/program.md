@@ -1,0 +1,636 @@
+# add-interactive-shell: program
+
+Status: Locked on 2026-12-05 (Plannotator, "LGTM"), amended through A-1.
+
+## Summary
+
+```text
+Cargo.toml            one binary package: dependencies, Ship's lints plus five of tarnish's own
+clippy.toml           bool limits of 0, and the methods tarnish refuses
+rust-toolchain.toml   1.100.0
+.github/workflows/ci.yml   clippy, tests and fmt on Linux and macOS, every push
+src/
+├── main.rs      the main loop: owns the input and the last status; run_line; report
+├── input.rs     Input (terminal or pipe), the prompt
+├── line.rs      Line: FromStr, a private winnow grammar, the table-driven tests
+├── command.rs   Command::resolve (which builtin, or a program), run, Flow
+├── builtin.rs   cd, pwd, exit: argument types and what each does
+├── program.rs   Program: the PATH search, starting a program and waiting for it
+└── error.rs     ErrorCode, AppError, err!, reason
+tests/smoke.rs   the piped P1 scenarios through the real binary (U-7)
+README.md        Cyan's write-up
+```
+
+Each box in the architecture becomes one file, and each part of the domain `AGENTS.md` names (the grammar, the `PATH` search, running programs, the builtins) has a file a reviewer can open by its name.
+
+## Rationale
+
+This is a document-only plan. None of these files exists yet, and nothing here has been compiled. The shapes did run once, though: `prototype/today` built them, and its behavior was checked against bash (architecture A-1).
+
+How the skeleton expresses the architecture:
+
+| Architecture box | Where it lives |
+|---|---|
+| main loop | `main.rs`: `main` owns `Input` and `last`, `run_line` holds the `?`s, `report` is the one `eprintln!` |
+| `Input`, prompt | `input.rs` |
+| `Line` | `line.rs`; its parsers are private, and `FromStr` is the only way in |
+| `resolve` | `Command::resolve` in `command.rs` picks the builtin by name; argument types are in `builtin.rs`; the `PATH` search is `Program::find` in `program.rs` |
+| `run` | `Command::run` hands off to `Builtin::run` or `Program::run` |
+| `AppError` | `error.rs` |
+| Ctrl-C guard | `main.rs`, installed by `start` before the input opens |
+
+The patterns each new item follows:
+
+| Item | Follows |
+|---|---|
+| `ErrorCode::status` | `ship-core/src/error.rs:55`, `http_status`: the code decides the status, in one table |
+| `AppError`, `err!` | `ship-core/src/error.rs:25` and `:288`, cut down: no serde and no data, and `pub(crate) use err` instead of `#[macro_export]`, since tarnish is a binary |
+| `[lints]` | `ship/Cargo.toml:68` to `:81`, as `[lints]` in one package instead of a workspace, plus architecture decision 12 |
+| `rust-toolchain.toml` | `ship/rust-toolchain.toml` |
+| `ci.yml` | Ship's `ci.yml` build job: the same matrix, `rustup toolchain install`, `rust-cache`, clippy with `-D warnings`, tests with `--locked`. Ship's Zig, ALSA and Windows steps are dropped. |
+| enum variants carrying named types, `CdTarget::Home`, `writeln!`, `.ok()`, `expect` | `docs/agents/code.md` |
+| `Vec1` | `mitsein`, as Ship uses it |
+| `tempfile` for the smoke test | Ship's dev-dependency |
+| the grammar, `Line`, `Command`, `Program` | `prototype/today`, checked against bash |
+| `#[cfg(test)] mod tests` in `line.rs` | no Ship precedent (Ship has no unit tests). Rust's usual place, and the tests go through `str::parse::<Line>`, the module's public surface. |
+| the property test in `line.rs` | no precedent (Ship doesn't use `proptest`). Like the table, it goes through `str::parse::<Line>`. |
+| `tests/smoke.rs` | no precedent. Cargo builds the binary for integration tests and names it in `CARGO_BIN_EXE_tarnish`. |
+
+One package, not a workspace: Ship splits into six crates, and tarnish is one binary. The `pub` items below are visible within the crate only, since there's no library.
+
+## Skeleton map
+
+### Added
+
+Everything is added; the repository has no code yet.
+
+`Cargo.toml` (slice 1; `proptest` arrives in slice 2 with the property test):
+
+```toml
+[package]
+name = "tarnish"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+ctrlc = "3.5"
+mitsein = "0.10"
+nix = { version = "0.31", default-features = false, features = ["fs"] }   # Errno::desc, unistd::access
+rustyline = "19"
+winnow = "1.0"
+
+[dev-dependencies]
+proptest = "1"
+tempfile = "3"
+
+[lints.rust]
+unused_qualifications = "warn"
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+absolute_paths = "warn"
+redundant_clone = "warn"
+dbg_macro = "warn"
+undocumented_unsafe_blocks = "warn"
+clone_on_ref_ptr = "warn"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+let_underscore_untyped = "warn"
+unwrap_used = "warn"
+print_stderr = "warn"
+print_stdout = "warn"
+struct_excessive_bools = "warn"
+fn_params_excessive_bools = "warn"
+```
+
+`Cargo.lock` is committed, because tarnish is a binary and CI builds with `--locked`.
+
+`clippy.toml` (slice 1):
+
+```toml
+max-struct-bools = 0
+max-fn-params-bools = 0
+disallowed-methods = [
+    { path = "std::env::home_dir", reason = "falls back to the password file when HOME is unset; read std::env::var_os(\"HOME\")" },
+    { path = "std::io::Stdin::lock", reason = "reads ahead past the current line; read piped input through Input::Pipe" },
+    { path = "std::io::Stdin::lines", reason = "reads ahead past the current line; read piped input through Input::Pipe" },
+    { path = "std::io::Stdin::read_line", reason = "reads ahead past the current line; read piped input through Input::Pipe" },
+]
+```
+
+`rust-toolchain.toml` (slice 1):
+
+```toml
+[toolchain]
+channel = "1.100.0"
+components = ["clippy", "rustfmt"]
+```
+
+`.gitignore` (slice 1): `/target`.
+
+`.github/workflows/ci.yml` (slice 1):
+
+```yaml
+name: CI
+on: [push, pull_request]                # FR-030: every push
+permissions: { contents: read }
+jobs:
+  build:
+    name: Clippy, tests and fmt (${{ matrix.os }})
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-24.04, macos-15] } }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@<pinned sha, as Ship>   # persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@<pinned sha, as Ship>
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+```
+
+`src/main.rs` (slice 1; the Ctrl-C guard in `start` arrives in slice 4):
+
+```rust
+//! tarnish: a small interactive shell.
+
+mod builtin;
+mod command;
+mod error;
+mod input;
+mod line;
+mod program;
+
+use std::process::ExitCode;
+
+use crate::command::{Command, Flow};
+use crate::error::{AppError, err};
+use crate::input::{Input, Next};
+use crate::line::Line;
+
+/// Owns the input and the last status, the only state tarnish keeps. Each line
+/// goes through `run_line`; `Flow::Exit`, `Next::End` and a failed read end the
+/// loop, and returning is the one way tarnish ends (FR-002, FR-021).
+fn main() -> ExitCode;
+
+/// Installs the Ctrl-C guard (a handler that does nothing, decision 6), then opens
+/// the input. Either failing ends tarnish with status 1 (D-3).
+fn start() -> Result<Input, AppError>;
+
+/// Split, give meaning, run. Every `?` here lands in `main`'s one `report`.
+fn run_line(text: &str, last: u8) -> Result<Flow, AppError>;
+
+/// `tarnish: {e}` on stderr (FR-027).
+#[expect(clippy::print_stderr, reason = "the one place errors are printed")]
+fn report(e: &AppError);
+```
+
+`src/input.rs` (`Pipe` in slice 1, `Terminal` and the prompt in slice 4):
+
+```rust
+use std::fs::File;
+use std::io::{self, IsTerminal, Write};
+use std::os::fd::AsFd;
+
+use rustyline::error::ReadlineError;
+use rustyline::{Config, DefaultEditor};
+
+use crate::error::{AppError, err, reason};
+
+/// Where lines come from, decided once at start.
+pub enum Input {
+    /// stdin is a terminal: prompt, line editing, and this session's history,
+    /// kept by rustyline with `auto_add_history` (FR-001). Boxed: the editor is
+    /// large next to `Pipe`'s one file handle.
+    Terminal(Box<DefaultEditor>),
+    /// Anything else: no prompt, no editing (FR-002). A duplicate of stdin, read one
+    /// byte at a time, so a program tarnish starts reads from right after this line
+    /// (architecture decision 13).
+    Pipe(File),
+}
+
+/// What one read gave back.
+pub enum Next {
+    Line(String),
+    /// Ctrl-C at the prompt: the half-typed line is dropped, status unchanged (FR-025).
+    Interrupted,
+    /// Ctrl-D on an empty line, after writing `exit` to stderr (FR-023, D-5), or the
+    /// end of piped input.
+    End,
+}
+
+impl Input {
+    /// `Terminal` when stdin is a terminal, otherwise `Pipe` over
+    /// `io::stdin().as_fd().try_clone_to_owned()`.
+    pub fn open() -> Result<Self, AppError>;
+    /// Waits for the next line. `last` only feeds the prompt.
+    pub fn read(&mut self, last: u8) -> Result<Next, AppError>;
+}
+
+/// One piped line, read a byte at a time up to its `\n`. A line that isn't valid
+/// UTF-8 is an error for that line only (D-4).
+fn read_piped(pipe: &File) -> Result<Next, AppError>;
+
+/// `~/src [1] $ `, built fresh from the current folder, `HOME` and the last status (FR-024).
+fn prompt(last: u8) -> String;
+```
+
+`src/line.rs` (blanks and plain words in slice 1, quoting in slice 2):
+
+```rust
+use std::str::FromStr;
+
+use mitsein::vec1::Vec1;
+use winnow::combinator::{alt, cut_err, delimited, opt, preceded, repeat, separated};
+use winnow::error::{ContextError, StrContext};
+use winnow::prelude::*;
+use winnow::token::{any, one_of, take_till, take_while};
+
+use crate::error::{AppError, err};
+
+/// One line of input, split into words. Structure only: no word has a meaning yet.
+#[derive(Debug)]
+pub enum Line {
+    /// Nothing but blanks: runs nothing, status unchanged (FR-003).
+    Blank,
+    /// The command, then its arguments (FR-004).
+    Command(Vec1<String>),
+}
+
+/// The only way in. Fails with `Usage` (2): "unclosed single quote" or
+/// "unclosed double quote" (FR-010, U-5).
+impl FromStr for Line {
+    type Err = AppError;
+    fn from_str(text: &str) -> Result<Self, AppError>;
+}
+
+// The grammar: one private parser per rule, each `fn(&mut &str) -> ModalResult<T>`.
+
+/// Words separated by blanks. A backslash at the very end is dropped (FR-011).
+fn words(input: &mut &str) -> ModalResult<Vec<String>>;
+/// Pieces with no blank between them, joined: `a"b c"d` is one word (FR-008).
+fn word(input: &mut &str) -> ModalResult<String>;
+/// `'...'`: every character inside is literal (FR-005).
+fn single_quoted(input: &mut &str) -> ModalResult<String>;
+/// `"..."`: literal, except `\` before `"`, `\`, `$` or `` ` `` (FR-006).
+fn double_quoted(input: &mut &str) -> ModalResult<String>;
+/// `\x` outside quotes: the next character, taken literally (FR-007).
+fn escaped(input: &mut &str) -> ModalResult<String>;
+/// Plain text up to a blank, a quote or a backslash. `|`, `$` and the rest are text (FR-009).
+fn bare(input: &mut &str) -> ModalResult<String>;
+/// The closing quote, or the whole line fails with `message`, which the user sees.
+fn closing<'s>(quote: char, message: &'static str) -> impl ModalParser<&'s str, char, ContextError>;
+fn blanks<'s>(input: &mut &'s str) -> ModalResult<&'s str>;
+fn blanks1<'s>(input: &mut &'s str) -> ModalResult<&'s str>;
+
+#[cfg(test)]
+mod tests {
+    // Named tests: quoting bugs look right on screen (AGENTS.md, Tests). The table
+    // pins each rule in the product paper; the property looks for combinations
+    // nobody wrote down. Both go through `str::parse::<Line>`.
+
+    use proptest::prelude::*;
+
+    /// A line and what it must become. `Ok(&[])` is `Line::Blank`; `Err` holds the message.
+    struct Case {
+        line: &'static str,
+        words: Result<&'static [&'static str], &'static str>,
+    }
+
+    /// One case for each of FR-004 to FR-011 at least (SC-003).
+    #[test]
+    fn lines_split_into_words_as_bash_splits_them();
+
+    /// The three ways to write a word so that every character in it is taken literally.
+    #[derive(Debug, Clone, Copy)]
+    enum Style {
+        /// `'it'\''s'`
+        Single,
+        /// `"say \"hi\" \$5"`: a backslash before `"`, `\`, `$` and `` ` ``
+        Double,
+        /// `a\ b\|c`: a backslash before every character
+        Backslash,
+    }
+
+    impl Style {
+        /// `word` written in this style. An empty word is `''` in every style,
+        /// since a backslash before nothing writes nothing.
+        fn quote(self, word: &str) -> String;
+    }
+
+    /// Any text without a newline, which no line can hold. Includes `|`, `$` and
+    /// the rest, so the property still holds once one of them gets a meaning.
+    fn any_word() -> impl Strategy<Value = String>;
+    fn any_style() -> impl Strategy<Value = Style>;
+
+    /// `Line::Blank` as no words, and an error as its message.
+    fn parsed_words(line: &str) -> Result<Vec<String>, String>;
+
+    proptest! {
+        /// Any words, each quoted one of the three ways and joined by blanks,
+        /// parse back to exactly those words.
+        #[test]
+        fn quoted_words_come_back_unchanged(words in vec(any_word(), 1..6), styles in vec(any_style(), 6));
+    }
+}
+```
+
+`src/command.rs` (`Program` in slice 1, `Builtin` in slice 3):
+
+```rust
+use mitsein::vec1::Vec1;
+
+use crate::builtin::{Builtin, CdTarget, ExitWith};
+use crate::error::{AppError, err};
+use crate::program::Program;
+
+/// What a line's words mean: a builtin, or a program that was found.
+#[derive(Debug)]
+pub enum Command {
+    Builtin(Builtin),
+    Program(Program),
+}
+
+/// What the main loop does next. The number is the new last status.
+#[derive(Debug)]
+pub enum Flow {
+    Continue(u8),
+    Exit(u8),
+}
+
+impl Command {
+    /// Gives the words a meaning, like `File::open` builds a `File`. `cd`, `pwd` and
+    /// `exit` win over `PATH` (FR-012), and their arguments are matched as slice
+    /// patterns (`("pwd", [])`), the same way `CdTarget` and `ExitWith` match theirs.
+    /// Any other name is `Program::find`. Reads the filesystem; changes nothing.
+    pub fn resolve(words: Vec1<String>) -> Result<Self, AppError>;
+
+    /// The only step with side effects.
+    pub fn run(self, last: u8) -> Result<Flow, AppError>;
+}
+```
+
+`src/builtin.rs` (slice 3):
+
+```rust
+use std::env;
+use std::io::{self, Write};
+use std::path::PathBuf;
+
+use crate::command::Flow;
+use crate::error::{AppError, err, reason};
+
+#[derive(Debug)]
+pub enum Builtin {
+    Cd(CdTarget),
+    Pwd,
+    Exit(ExitWith),
+}
+
+/// Where `cd` goes. A bare `cd` is `Home`, never a `None`.
+#[derive(Debug)]
+pub enum CdTarget {
+    Home,
+    Dir(PathBuf),
+}
+
+/// What `exit` ends tarnish with. A bare `exit` is `LastStatus`.
+#[derive(Debug)]
+pub enum ExitWith {
+    LastStatus,
+    /// Already wrapped into 0 to 255: `300` is 44, `-1` is 255 (FR-021).
+    Status(u8),
+}
+
+/// `[]` is `Home`, `[dir]` is `Dir`; more is `cd: too many arguments`, status 1 (FR-019).
+impl TryFrom<&[String]> for CdTarget {
+    type Error = AppError;
+}
+
+/// `[]` is `LastStatus`, `[n]` is `Status`; a non-number or more arguments is a
+/// `Usage` error, and tarnish keeps running (FR-022).
+impl TryFrom<&[String]> for ExitWith {
+    type Error = AppError;
+}
+
+impl Builtin {
+    /// `cd` changes tarnish's own folder, reading `HOME` with `env::var_os` (FR-018,
+    /// FR-019). `pwd` writes `env::current_dir()` with `writeln!`, and a failed write
+    /// is an `AppError` (FR-020). `exit` returns `Flow::Exit`.
+    pub fn run(self, last: u8) -> Result<Flow, AppError>;
+}
+```
+
+`src/program.rs` (slice 1):
+
+```rust
+use std::env;
+use std::io;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::PathBuf;
+use std::process;
+
+use mitsein::vec1::Vec1;
+use nix::unistd::{AccessFlags, access};
+
+use crate::error::{AppError, err, reason};
+
+/// A program that exists and that this user may run. Only `Program::find` builds
+/// one, so `run` never meets a name it has to look up.
+#[derive(Debug)]
+pub struct Program {
+    /// Always contains a `/`, so std runs this file instead of searching `PATH` again.
+    path: PathBuf,
+    /// As typed: `argv[0]` is the command the user wrote (FR-015).
+    argv: Vec1<String>,
+}
+
+impl Program {
+    /// A name with a `/` is a path (FR-013); any other name is searched on `PATH` (FR-014).
+    pub fn find(argv: Vec1<String>) -> Result<Self, AppError>;
+
+    /// Starts the program with tarnish's stdin, stdout, stderr and environment, plus
+    /// `PWD` from the current folder (FR-018), and waits. The status is the exit code,
+    /// or 128 plus the signal that ended it (FR-016).
+    pub fn run(self) -> Result<u8, AppError>;
+
+    /// The path as typed: 127 when it doesn't exist, 126 for a directory or any
+    /// other reason it can't be reached (FR-017).
+    fn at(name: &str) -> Result<PathBuf, AppError>;
+
+    /// The first file on `PATH` this user may run, asked with `access` (decision 10).
+    /// An empty entry means the current folder, written `./`; an unset `PATH` searches
+    /// `/usr/bin:/bin` (D-2). A match the user can't run is skipped, and named with its
+    /// full path and 126 if nothing later can run (FR-014, U-1).
+    fn on_path(name: &str) -> Result<PathBuf, AppError>;
+}
+```
+
+`src/error.rs` (slice 1):
+
+```rust
+use std::fmt;
+use std::io;
+
+use nix::errno::Errno;
+
+/// Why something failed. The status follows from it, in one table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorCode {
+    /// 1: a builtin failed, or input couldn't be read.
+    Failed,
+    /// 2: a malformed line, or `exit` with a bad argument (FR-010, FR-022).
+    Usage,
+    /// 126: found, but can't be run (FR-017).
+    CannotRun,
+    /// 127: not found (FR-017).
+    NotFound,
+}
+
+impl ErrorCode {
+    pub fn status(self) -> u8;
+}
+
+/// The one error type, printed as `tarnish: {message}` (FR-027). It has no
+/// `From<io::Error>`, so `?` on an io result doesn't compile until the error
+/// says what tarnish was doing and to which path (AGENTS.md, Errors).
+#[derive(Debug)]
+pub struct AppError {
+    code: ErrorCode,
+    /// Everything after `tarnish: `.
+    message: String,
+}
+
+impl AppError {
+    pub fn new(code: ErrorCode, message: String) -> Self;
+    pub fn code(&self) -> ErrorCode;
+}
+
+impl fmt::Display for AppError {}
+
+/// `err!(NotFound, "{name}: command not found")`
+macro_rules! err {
+    ($code:ident, $($fmt:tt)+) => { /* AppError::new(ErrorCode::$code, format!(...)) */ };
+}
+pub(crate) use err;
+
+/// The OS's wording for an io error, without Rust's ` (os error N)` (decision 7).
+pub fn reason(e: &io::Error) -> String;
+```
+
+`tests/smoke.rs` (slice 1, with cases added by slices 2 and 3):
+
+```rust
+// Named test: CI is the only place Linux runs, and this is the only check there that
+// drives the real binary (U-7). Its blind spot: anything that needs a terminal.
+
+use std::process::Command;
+
+/// One piped script, and what tarnish must print and exit with.
+struct Case {
+    /// The lines piped into tarnish.
+    script: &'static str,
+    /// Built at run time where it depends on the OS: `cd /tmp; pwd` prints
+    /// `/private/tmp` on macOS.
+    stdout: String,
+    stderr: &'static str,
+    status: i32,
+}
+
+/// Pipes `script` into `CARGO_BIN_EXE_tarnish`, run in a fresh `tempfile` folder
+/// with `HOME` set to it and `PATH=/usr/bin:/bin`.
+fn run(script: &str) -> process::Output;
+
+#[test]
+fn piped_p1_scenarios_match_bash();
+```
+
+`README.md` (started in slice 1, updated by every slice that changes what a user sees, finished in slice 4; see D-6).
+
+### Moved
+
+None.
+
+### Replaced
+
+None. `prototype/` is throwaway: before slice 1 it is captured on a branch and removed from the main branch (see Build order).
+
+### Untouched
+
+`AGENTS.md`, `docs/agents/code.md`, `openspec/` (apart from this paper), `.agents/` and `.claude/`.
+
+## Invariants
+
+Each invariant from the architecture paper, and what holds it in the skeleton:
+
+| Invariant | Held by |
+|---|---|
+| a command has at least one word | `Line::Command(Vec1<String>)`, `Command::resolve(words: Vec1<String>)` and `Program.argv: Vec1<String>` |
+| a blank line runs nothing | `Line::Blank`, which `FromStr` returns when `Vec1::try_from` finds no words; `run_line` returns `Flow::Continue(last)` |
+| `run` never meets a program that wasn't found | `Program`'s fields are private, and `Program::find` is its only constructor |
+| `Program.path` contains a `/` | the same private fields: `at` only sees names with a `/`, and `on_path` writes an empty `PATH` entry as `./` |
+| builtin arguments are valid before anything runs | `CdTarget` and `ExitWith` come out of `TryFrom<&[String]>`; `pwd`'s are a slice pattern in `resolve` |
+| every io error carries what tarnish was doing and the path | `AppError` has no `From<io::Error>`; `reason` gives the OS's wording for the message |
+| every error is printed once, with the prefix, on stderr | `report` in `main.rs`, the only `#[expect(clippy::print_stderr)]` |
+| the last status has one writer | `last` is a local in `main`; `run_line` and `Input::read` take it by value |
+| the current folder and `PWD` are never stored | `Program::run` sets `PWD` from `env::current_dir()` for each program; `prompt` asks every time |
+| `HOME` unset stays unset | `clippy.toml` refuses `std::env::home_dir` |
+| tarnish has no `unsafe` code | `unsafe_code = "forbid"` in `[lints.rust]` |
+| a bool never stands in for a missing type | the bool lints at 0 in `clippy.toml`. The skeleton has no bool field or argument. |
+| writing output can fail without a panic | `print_stdout`; `pwd` uses `writeln!` |
+| tarnish never reads past the line it runs | `Input::Pipe` reads a byte at a time; `clippy.toml` refuses `Stdin::lock`, `lines` and `read_line`; the smoke test's `head -n 1` case |
+| tarnish survives Ctrl-C and the program doesn't | `start` installs the guard before `Input::open`; slice 4's pseudo-terminal probe |
+
+## Decisions to confirm
+
+D-1 to D-7 settled as recommended in chat on 2026-12-05: "i agree with your suggestions".
+
+1. **D-1: the smoke check is a Rust integration test,** `tests/smoke.rs`, which `cargo test` already runs on both systems in CI. The other choice is a shell script that CI runs as its own step. Recommendation: the Rust test. It needs nothing extra in CI and no shell tricks that differ between bash 3.2 and 5.
+2. **D-2: with `PATH` unset, tarnish searches `/usr/bin:/bin`.** bash, zsh and dash all still run `date` when `PATH` is unset, each from its own built-in list, and `/usr/bin` and `/bin` are the only folders all three lists share (both are also in macOS's `getconf PATH`). An empty `PATH` means only the current folder, as in bash and dash (zsh finds nothing). The product paper didn't cover this, so it went into FR-014 as product amendment A-2. Recommendation: `/usr/bin:/bin`.
+3. **D-3: a failure while starting ends tarnish with status 1.** This covers installing the Ctrl-C guard, duplicating stdin, and starting the line editor. Each of these is close to impossible, and carrying on would silently break FR-026, FR-002 or FR-001. Recommendation: report the error and exit 1.
+4. **D-4: a piped line that isn't valid UTF-8 fails on its own.** The message is `tarnish: input is not valid UTF-8`, with status 1, and the next line still runs (FR-002). The other choice is replacing the bad bytes, which would hand the program different bytes than the user wrote. Recommendation: fail that line.
+5. **D-5: Ctrl-D's `exit` goes to stderr.** That's where bash writes it, checked through a pseudo-terminal, so `tarnish > out.txt` doesn't put `exit` in the file. Recommendation: stderr.
+6. **D-6: README authorship.** Each slice updates the README for what it changed, written in Cyan's voice (the `style` skill's voice reference). Slice 4 drafts the design section and "what I'd add next", and Cyan rewrites them before sharing. Recommendation: as written.
+7. **D-7: create the GitHub repository before slice 1.** That way CI checks every slice on Linux, which is the only place Linux runs. Creating it is outward-facing, so it waits on Cyan's go-ahead, and whether it starts public or private is his call. Recommendation: create it before slice 1.
+8. **D-8: one permanent property test on the lexer,** added in chat after the draft: any words, each quoted one of three ways, parse back unchanged. It covers the cases the table can't predict, and unlike a comparison with bash it keeps holding when a later feature gives `|` or `$` a meaning. A throwaway comparison with bash on random lines still runs in slice 2. Settled in chat: "perfect! go for it!".
+
+## Build order
+
+Before slice 1: `git init`, commit the papers, `AGENTS.md`, `docs/` and `.agents/`, then commit `prototype/` to a throwaway branch (`prototype/shape-2`) with a note of what it settled, and keep it out of the main branch. Push only once D-7 is settled.
+
+Each slice ends with `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings` and `cargo test --locked` passing locally, then CI passing on both systems once the repository exists. Each probe is a throwaway script that drives the real binary and compares it with bash, and it is deleted afterwards. Behavior a user can see lands together with its README update.
+
+1. **Run a program from piped input.**
+   Files: `Cargo.toml`, `Cargo.lock`, `clippy.toml`, `rust-toolchain.toml`, `.gitignore`, `ci.yml`, `main.rs` (without the Ctrl-C guard), `error.rs`, `input.rs` (`Pipe` only), `line.rs` (`words`, `word`, `bare`, `blanks`, so words are split on blanks only), `command.rs` (`Command::Program` only), `program.rs`, `tests/smoke.rs`, `README.md`.
+   Delivers: `printf '/bin/echo hi\nnosuchcmd\n' | tarnish` prints `hi`, then `tarnish: nosuchcmd: command not found`, and exits 127. FR-002, FR-003, FR-004 (blanks), FR-013 to FR-017, FR-027.
+   Needs: nothing.
+   Checks: smoke cases for running a program, `nosuchcmd` (127), a file without execute permission (126), a directory (126), and `head -n 1` followed by `payload` printing `payload`. A probe compared with bash: U-1's full path, a mode-`0001` file skipped for a later match (FR-014), `./closed/x` (126), an empty `PATH` entry running `./x`, `PATH` unset (D-2), and a program killed by `TERM` (143).
+
+2. **Quoting.**
+   Files: `line.rs` (the quote, escape and closing rules, the trailing backslash, the table and property tests), `Cargo.toml` (`proptest`), `tests/smoke.rs`, `README.md`.
+   Delivers: `printf '[%s]' "two  spaces" 'single quoted' a"b c"d ''` prints `[two  spaces][single quoted][ab cd][]`; `echo 'abc` prints `tarnish: unclosed single quote` and sets 2. FR-004 to FR-011.
+   Needs: slice 1.
+   Checks: the table test passes with a case for each of FR-004 to FR-011 (SC-003), and the property test passes; smoke cases for the P1 `printf` line, the unclosed quote, and P2's `ls | wc` and `echo $HOME`; a probe comparing each row of the product paper's quoting table with bash; and a throwaway fuzz probe that runs thousands of random lines built from ~~`a`, blanks, `'`, `"`, `\`, `$` and `|`~~ (A-1) `a`, blanks, `'`, `"` and `\` through `printf '<%s>'` in both bash and tarnish and expects the same output or the same error status. The README says the lexer was checked against bash this way.
+
+3. **cd, pwd and exit.**
+   Files: `builtin.rs`, `command.rs` (`Command::Builtin`, the name match in `resolve`), `main.rs` (`Flow::Exit`), `tests/smoke.rs`, `README.md`.
+   Delivers: `printf 'cd /tmp\npwd\ncd\npwd\nexit 3\n' | tarnish` prints the canonical `/tmp`, then `$HOME`, and exits 3. FR-012, FR-018 to FR-022.
+   Needs: slice 1.
+   Checks: smoke cases for that script, `false` then `exit` (1), `exit abc` (message, and tarnish keeps running), `cd /nope` (message, folder unchanged), `cd ~` (plain text). A probe compared with bash: every builtin message in the product paper's Interface, `printenv PWD` after `cd`, `exit 300` and `exit -1`, and `pwd` into a closed pipe, which reports a write error instead of panicking.
+
+4. **The terminal, the README and the final pass.**
+   Files: `input.rs` (`Terminal`, `prompt`, Ctrl-D), `main.rs` (`start` with the Ctrl-C guard), `README.md` (finished, including the design and "what I'd add next").
+   Delivers: typing into tarnish in a terminal, with the prompt, editing, history and Ctrl-C behaving as in the product paper, and the README FR-029 asks for, naming every feature in the product paper's first non-goal. FR-001, FR-023 to FR-026, FR-028 to FR-030.
+   Needs: slices 1 to 3. Its probes walk all of them.
+   Checks: a pseudo-terminal probe (Python's `pty`, with `pyte` to read the screen) covering the four prompt forms in Interface, Ctrl-C at the prompt (line dropped, status unchanged), Ctrl-C during `sleep 30` (prompt shows `[130]`, tarnish stays), ↑ bringing back an earlier line, ← and → moving the cursor, and Ctrl-D printing `exit` on stderr and exiting with the last status. CI can't see any of this; that is the smoke test's stated blind spot. Then the final pass: a fresh probe across every P1 and P2 scenario, SC-002's script comparing stdout, stderr and status with bash for every behavior where bash, zsh and dash agree, CI passing on the commit to share (SC-004), and a read of the README against FR-029.
+
+## Deviation log
+
+None yet.
+
+## Amendments
+
+### A-1 (2026-12-06): the fuzz probe leaves out `$` and `|`
+
+Slice 2's fuzz probe expects the same result from bash and tarnish, but a bare `$` or `|` means something to bash and is plain text to tarnish, so those lines would always disagree. The probe now builds lines from `a`, blanks, `'`, `"` and `\` only. The spec's fixed cases and the property test still cover `$` inside double quotes. Approved in chat: "whatever's easier". Touches Build order, slice 2.
