@@ -1,6 +1,6 @@
 # add-interactive-shell: architecture
 
-Status: Locked on 2026-12-05 (Plannotator, "LGTM"), amended through A-3.
+Status: Locked on 2026-12-05 (Plannotator, "LGTM"), amended through A-6.
 
 ## Summary
 
@@ -155,8 +155,8 @@ Shapes 2 and 3 make the deeper pit: a program that wasn't found can't reach `run
 
 | Box | Owns |
 |---|---|
-| main loop | the `Input` and the last status, the only state tarnish stores. It is the one place errors are printed and the one place that ends the process. |
-| `Input` | stdin. `Terminal` holds rustyline's editor and this session's history; ~~`Pipe` holds plain lines.~~ (A-2) `Pipe` holds its own handle on stdin and reads it one byte at a time up to each newline, so a program it starts reads from right after its line. Hands back a line, Ctrl-C at the prompt, or the end of input. |
+| main loop | the `Input` and the last status, the only state tarnish stores. It is the one place errors are printed and the one place that ends the process. (A-6) After printing an error it asks `Input` whether that error ends tarnish. |
+| `Input` | stdin. `Terminal` holds rustyline's editor and this session's history; ~~`Pipe` holds plain lines.~~ (A-2) `Pipe` holds its own handle on stdin and reads it one byte at a time up to each newline, so a program it starts reads from right after its line. Hands back a line, Ctrl-C at the prompt, or the end of input. (A-6) A failed read is an error, not the end of input. `Input` also says which errors end tarnish, because POSIX 2.8.1 decides that by whether the shell is interactive: input that can't be read ends any shell, and a script, which is what piped input is, also ends at a line that doesn't parse and at a failed `exit`. |
 | prompt | nothing. Built fresh before each read from the current folder, `HOME` and the last status. |
 | `Line` | the quoting rules. ~~A private lexer turns text into words; the parser turns words into structure.~~ (A-1) A private winnow grammar, one named parser per rule, turns text into words. Pure: no files, no environment. |
 | `resolve` | what words mean: builtin recognition, each builtin's arguments (`CdTarget`, `ExitWith`, each `TryFrom<&[String]>`), the `PATH` search, and the not-found, permission and directory checks. Reads the filesystem; changes nothing. (A-1) It asks the OS with `access` whether the user may run each `PATH` match, keeps searching past the ones they can't, and hands `run` a path that contains a `/`. |
@@ -180,6 +180,7 @@ Shapes 2 and 3 make the deeper pit: a program that wasn't found can't reach `run
 | tarnish has no `unsafe` code | lint: `unsafe_code = "forbid"`. That also refuses `set_var`, which is `unsafe` in edition 2024. |
 | a bool never stands in for a missing type | lint: `struct_excessive_bools` and `fn_params_excessive_bools` with `max-struct-bools = 0` and `max-fn-params-bools = 0` in `clippy.toml`. A real yes/no gets an `#[expect]` with its reason. Bools in local variables and enum variants are `unenforced`. |
 | writing output can fail without a panic | lint: clippy's `print_stdout` refuses `println!`, so `pwd` writes with `writeln!` and its error becomes an `AppError` |
+| (A-6) piped input ends where POSIX ends a script | boundary: `Input` is the one place that says which errors end tarnish, and the main loop asks it after each error. Which `ErrorCode` an error gets is `unenforced`. |
 | (A-2) tarnish never reads past the line it runs | lint: `clippy.toml` `disallowed-methods` refuses `std::io::Stdin::lock`, `lines` and `read_line`, naming `Input::Pipe`. Reading through `Stdin`'s `Read` impl is `unenforced`, covered by the P1 scenario in the smoke script. |
 | tarnish survives Ctrl-C and the program doesn't | startup: the guard is installed before the first read. Switching it to ignoring SIGINT would break FR-026, and nothing stops that change: `unenforced`, covered by a pseudo-terminal check. |
 
@@ -188,7 +189,7 @@ Shapes 2 and 3 make the deeper pit: a program that wasn't found can't reach `run
 1. **Shape 2.** Rejected: Shape 1 (breaks on variables) and Shape 3 (stores quoting nothing reads).
 2. **Rust's own vocabulary for each step.** `Line` is `FromStr`, with ~~the lexer as a private iterator~~ (A-1) a private winnow grammar inside it. Builtin arguments are `TryFrom<&[String]>`. ~~`resolve` and `run` are methods, because they touch the filesystem and the process.~~ (A-1) `Command::resolve(words)` builds a `Command` the way `File::open` builds a `File`, and `run` is a method; both touch the filesystem or the process. Rejected: free functions `lex`, `parse`, `resolve`, `run`.
 3. ~~**A hand-written lexer.** The quoting rules are a few cases plus backslashes, and it's the code a reviewer reads most closely. Rejected: `nom`, which adds a parser vocabulary bigger than the grammar.~~ (A-1) **winnow for the lexer.** Each grammar rule is a named parser function (`words`, `word`, `single_quoted`, ...), so the code reads as the grammar, and a later feature such as `$NAME` is one more rule in `word`'s `alt`. winnow is one crate with no dependencies of its own, and its own guide recommends it for formats that will grow (`winnow-1.0.5/src/_topic/why.rs`). In the prototype it matched the hand-written lexer on 20 tricky lines. Rejected: a hand-written loop over characters (it hid the rules in `peek` and `next` calls and a `started` flag) and `nom`, which winnow forked from; winnow keeps the fundamentals in one crate where nom leans on add-ons such as `nom-supreme` (`why.rs`).
-4. **One `AppError` with an `ErrorCode`, built with a small `err!(Code, "fmt", args)`.** Every error ends the same way, printed and turned into a status, so nothing would match on separate types. The codes: `Failed` 1, `Usage` 2, `CannotRun` 126, `NotFound` 127. Rejected: an error type per step (only adds conversions), `anyhow` and `thiserror` (Ship's pattern is owned and small).
+4. **One `AppError` with an `ErrorCode`, built with a small `err!(Code, "fmt", args)`.** Every error ends the same way, printed and turned into a status, so nothing would match on separate types. ~~The codes: `Failed` 1, `Usage` 2, `CannotRun` 126, `NotFound` 127.~~ (A-6) The codes: `Failed` 1, `ExitTooMany` 1, `Usage` 2, `CannotRun` 126, `NotFound` 127, `Unreadable` 128. `exit 1 2` gets a code of its own because it sets 1 like `Failed` but ends piped input like `Usage`. Rejected: an error type per step (only adds conversions), `anyhow` and `thiserror` (Ship's pattern is owned and small).
 5. **rustyline for line editing.** Rejected: reedline (larger, built for nushell), a hand-written raw-mode editor (thousands of lines beside the point), and plain `read_line` (fails FR-001).
 6. **ctrlc for the Ctrl-C guard.** Rejected: ignoring SIGINT (the program inherits the ignore), calling `sigaction` through nix or libc (`unsafe`), and signal-hook's `flag::register` (needs a flag nothing reads).
 7. **The OS's wording from `nix::errno::Errno::desc`,** pinned to the nix version rustyline already uses. Rejected: `io::Error`'s own text (adds `(os error N)`), a hand-written table (drifts from the OS and misses cases), and `libc::strerror` (`unsafe`).
@@ -210,6 +211,10 @@ Shapes 2 and 3 make the deeper pit: a program that wasn't found can't reach `run
 - **Builtins inside pipelines.** bash runs a builtin in a pipeline in a separate process. That choice belongs to the pipes feature and is out of scope here.
 
 ## Amendments
+
+### A-6 (2026-12-06): POSIX first
+
+Follows product A-6. POSIX 2.8.1 ends a non-interactive shell at a syntax error or a failed special builtin, and any shell at input it can't read, so the main loop now asks `Input` after each error whether to stop, and a failed read is an error with code `Unreadable` (128) instead of the end of input. `exit 1 2` sets 1 and ends piped input, which no existing code did, so it gets `ExitTooMany`. Approved in chat: "yep i agree with all of those". Touches Structure (main loop, `Input`), Invariants and decision 4.
 
 ### A-3 (2026-12-06): a failed write to stderr doesn't stop tarnish
 

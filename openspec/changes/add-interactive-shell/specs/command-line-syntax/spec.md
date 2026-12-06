@@ -73,7 +73,7 @@ Every character other than blanks, quotes and backslashes SHALL be ordinary text
 - **THEN** stderr shows `tarnish: cd: ~: No such file or directory`
 
 ### Requirement: An unclosed quote is an error
-A line that ends inside a quote SHALL run nothing, SHALL report `tarnish: unclosed single quote` or `tarnish: unclosed double quote` on stderr, and SHALL set the last status to 2.
+A line that ends inside a quote SHALL run nothing, SHALL report `tarnish: unclosed single quote` or `tarnish: unclosed double quote` on stderr, and SHALL set the last status to 2. From a pipe, tarnish SHALL then exit (see piped-input).
 
 #### Scenario: Unclosed single quote
 - **WHEN** the user enters `echo 'abc`

@@ -7,11 +7,15 @@ Running lines that arrive through a pipe or file instead of a terminal: no promp
 ## ADDED Requirements
 
 ### Requirement: Piped lines run in order without a prompt
-When stdin is not a terminal, tarnish SHALL show no prompt and do no line editing. It SHALL run each line in order, keep going after a line fails, and at the end of input exit with the last status.
+When stdin is not a terminal, tarnish SHALL show no prompt and do no line editing. It SHALL run each line in order, keep going after a line fails, and at the end of input exit with the last status. A line that doesn't parse, or an `exit` that fails, SHALL instead end tarnish with that line's status, as POSIX requires of a non-interactive shell.
 
 #### Scenario: A script with a failure in the middle
 - **WHEN** `printf 'cd /usr\ncd /nope\npwd\nfalse\n'` is piped into tarnish
 - **THEN** stderr shows `tarnish: cd: /nope: No such file or directory`, stdout shows `/usr`, no prompt appears, and tarnish exits with status 1
+
+#### Scenario: A line that doesn't parse ends the script
+- **WHEN** `printf 'echo "abc\necho next\n'` is piped into tarnish
+- **THEN** stderr shows `tarnish: unclosed double quote`, stdout shows nothing, and tarnish exits with status 2
 
 ### Requirement: tarnish reads no further than the line it runs
 When reading from a pipe, tarnish SHALL read no further than the end of the line it is about to run, so a program it starts reads the lines that follow.

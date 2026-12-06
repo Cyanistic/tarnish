@@ -27,9 +27,10 @@ The groups follow `design/program.md`'s build order, one group per slice. Each s
 
 - [ ] 3.1 Write `src/builtin.rs` (`Builtin`, `CdTarget` and `ExitWith` with `TryFrom<&[String]>`, and `Builtin::run`: `cd` with `HOME` from `env::var_os`, `pwd` with `writeln!`, `exit` as `Flow::Exit`); verify `printf 'cd /tmp\npwd\ncd\npwd\nexit 3\n' | tarnish; echo $?` prints the canonical `/tmp`, then `$HOME`, then `3`
 - [ ] 3.2 Add `Command::Builtin` and the slice-pattern name match to `Command::resolve`, and end the loop on `Flow::Exit` in `src/main.rs`; verify that with an executable named `pwd` first on `PATH`, `pwd` still prints the current directory
-- [ ] 3.3 Add smoke cases for the `cd`/`pwd`/`exit 3` script, `false` then `exit` (1), `exit abc` (message, keeps running), `cd /nope` (message, directory unchanged) and `cd ~` (plain text); verify `cargo test --locked` passes
-- [ ] 3.4 Probe against bash: every builtin message in `product.md`'s Interface, `printenv PWD` after `cd`, `exit 300` and `exit -1`, and `pwd` into a closed pipe (a write error, status 1, no panic); verify each matches once bash's prefix is swapped for `tarnish:`, then delete the probe
+- [ ] 3.3 Add smoke cases for the `cd`/`pwd`/`exit 3` script, `false` then `exit` (1), `exit abc` (message, status 2), `cd /nope` (message, directory unchanged) and `cd ~` (plain text); verify `cargo test --locked` passes
+- [ ] 3.4 Probe against bash: every builtin message in `product.md`'s Interface, `cd ''` (message, 1), `cd -- /usr`, `pwd --`, an empty `HOME` (stays, 0), `printenv PWD` after `cd`, `exit 300` and `exit -1`, and `pwd` into a closed pipe (a write error, status 1, no panic); verify each matches once bash's prefix is swapped for `tarnish:`, then delete the probe
 - [ ] 3.5 Add the builtins to `README.md`; verify every command in it runs as written
+- [ ] 3.6 Add POSIX's error rules (A-6): `ExitTooMany` and `Unreadable` in `src/error.rs`, `Input::ends_at` and a failed read as `Unreadable` in `src/input.rs`, `main` asking `ends_at` after each `report`, smoke cases for an unclosed quote, `exit abc` and `exit 1 2` ending piped input, and the README; verify `cargo test --locked` passes, that `tarnish < /tmp` prints `tarnish: reading input: Is a directory` and exits 128, and that the smoke cases fail when `ends_at` always answers no, then restore
 
 ## 4. The terminal, the README and the final pass
 
