@@ -1,0 +1,33 @@
+[package]
+name = "tarnish"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+mitsein = "0.10"
+nix = { version = "0.31", default-features = false, features = ["fs"] }   # Errno::desc, unistd::access
+winnow = "1.0"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints.rust]
+unused_qualifications = "warn"
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+absolute_paths = "warn"
+redundant_clone = "warn"
+dbg_macro = "warn"
+undocumented_unsafe_blocks = "warn"
+clone_on_ref_ptr = "warn"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+let_underscore_untyped = "warn"
+unwrap_used = "warn"
+print_stderr = "warn"
+print_stdout = "warn"
+struct_excessive_bools = "warn"
+fn_params_excessive_bools = "warn"
