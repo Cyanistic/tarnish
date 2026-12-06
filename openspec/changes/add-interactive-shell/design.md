@@ -33,7 +33,7 @@ The full list, with what was rejected and why, is `architecture.md`'s Key decisi
 - **The `PATH` search written in tarnish,** asking the OS with `access` and always handing std a path that contains `/`. Rejected: the `which` crate (finding programs is the domain this project owns) and reading mode bits (wrong for files only another user can run).
 - **Piped input read one byte at a time** from a duplicate of stdin, so a program tarnish starts reads the lines after its own (POSIX `sh`, STDIN). Rejected: std's buffered lines, which read ahead.
 - **rustyline for the terminal and ctrlc for the Ctrl-C guard.** Rejected: a hand-written line editor, and ignoring SIGINT (the program would inherit the ignore).
-- **Tests:** a table test and a round-trip property test for the grammar, a smoke test that pipes the P1 scenarios through the real binary in CI, and throwaway probes against bash for everything else (`program.md`, D-1 and D-8).
+- **Tests:** a table test and two property tests for the grammar (round-trip, and the open-quote message), a smoke test that pipes the P1 scenarios through the real binary in CI, and throwaway probes against bash for everything else (`program.md`, D-1 and D-8).
 
 ## Risks / Trade-offs
 
