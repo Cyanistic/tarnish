@@ -1,6 +1,6 @@
 # add-interactive-shell: program
 
-Status: Locked on 2026-12-05 (Plannotator, "LGTM"), amended through A-4.
+Status: Locked on 2026-12-05 (Plannotator, "LGTM"), amended through A-5.
 
 ## Summary
 
@@ -53,7 +53,7 @@ The patterns each new item follows:
 | `tempfile` for the smoke test | Ship's dev-dependency |
 | the grammar, `Line`, `Command`, `Program` | `prototype/today`, checked against bash |
 | `#[cfg(test)] mod tests` in `line.rs` | no Ship precedent (Ship has no unit tests). Rust's usual place, and the tests go through `str::parse::<Line>`, the module's public surface. |
-| the property test in `line.rs` | no precedent (Ship doesn't use `proptest`). Like the table, it goes through `str::parse::<Line>`. |
+| the property tests in `line.rs` | no precedent (Ship doesn't use `proptest`). Like the table, it goes through `str::parse::<Line>`. |
 | `tests/smoke.rs` | no precedent. Cargo builds the binary for integration tests and names it in `CARGO_BIN_EXE_tarnish`. |
 
 One package, not a workspace: Ship splits into six crates, and tarnish is one binary. The `pub` items below are visible within the crate only, since there's no library.
@@ -323,17 +323,41 @@ mod tests {
 
     /// Any text without a newline, which no line can hold. Includes `|`, `$` and
     /// the rest, so the property still holds once one of them gets a meaning.
-    fn any_word() -> impl Strategy<Value = String>;
+    fn any_text() -> impl Strategy<Value = String>;
     fn any_style() -> impl Strategy<Value = Style>;
+
+    // (A-5) Words are typed in pieces, and a second property covers open quotes.
+
+    /// Part of a word, and how it is quoted.
+    struct Piece {
+        text: String,
+        style: Style,
+    }
+
+    /// A word as someone might type it: one to three pieces, each quoted its own
+    /// way, so `John Doe` could be written `John' D'"oe"`.
+    fn any_word() -> impl Strategy<Value = Vec<Piece>>;
+    /// What the word says.
+    fn text(word: &[Piece]) -> String;
+    /// How the word is typed.
+    fn written(word: &[Piece]) -> String;
+
+    /// A quote that can be left open, and the message for a line that ends inside it.
+    fn any_open_quote() -> impl Strategy<Value = (Style, &'static str)>;
 
     /// `Line::Blank` as no words, and an error as its message.
     fn parsed_words(line: &str) -> Result<Vec<String>, String>;
 
     proptest! {
-        /// Any words, each quoted one of the three ways and joined by blanks,
-        /// parse back to exactly those words.
+        /// Any words, typed as quoted pieces and joined by runs of blanks, parse
+        /// back to exactly those words.
         #[test]
-        fn quoted_words_come_back_unchanged(words in vec(any_word(), 1..6), styles in vec(any_style(), 6));
+        fn quoted_words_come_back_unchanged(words in vec(any_word(), 1..6), blanks in "[ \t]{1,3}", edges in "[ \t]{0,2}");
+
+        /// A line that ends inside a quote names that quote, whatever comes before
+        /// it and whatever it holds: `"it's` is an unclosed double quote.
+        #[test]
+        fn a_line_ending_inside_a_quote_names_it(words in vec(any_word(), 0..4), last in "[^\n]+", (style, message) in any_open_quote());
     }
 }
 ```
@@ -595,7 +619,7 @@ D-1 to D-7 settled as recommended in chat on 2026-12-05: "i agree with your sugg
 5. **D-5: Ctrl-D's `exit` goes to stderr.** That's where bash writes it, checked through a pseudo-terminal, so `tarnish > out.txt` doesn't put `exit` in the file. Recommendation: stderr.
 6. **D-6: README authorship.** Each slice updates the README for what it changed, written in Cyan's voice (the `style` skill's voice reference). Slice 4 drafts the design section and "what I'd add next", and Cyan rewrites them before sharing. Recommendation: as written.
 7. **D-7: create the GitHub repository before slice 1.** That way CI checks every slice on Linux, which is the only place Linux runs. Creating it is outward-facing, so it waits on Cyan's go-ahead, and whether it starts public or private is his call. Recommendation: create it before slice 1. (A-2) Settled: created before slice 1 and made public. This change's code goes into `main` through one pull request from the branch `add-interactive-shell`, one commit per slice.
-8. **D-8: one permanent property test on the lexer,** added in chat after the draft: any words, each quoted one of three ways, parse back unchanged. It covers the cases the table can't predict, and unlike a comparison with bash it keeps holding when a later feature gives `|` or `$` a meaning. A throwaway comparison with bash on random lines still runs in slice 2. Settled in chat: "perfect! go for it!".
+8. **D-8: ~~one permanent property test~~ (A-5) permanent property tests on the lexer,** added in chat after the draft: any words, each quoted one of three ways, parse back unchanged. (A-5) Each word is typed as one to three pieces, each quoted its own way, and words are joined by runs of spaces and tabs; a second property checks that a line ending inside a quote names that quote. It covers the cases the table can't predict, and unlike a comparison with bash it keeps holding when a later feature gives `|` or `$` a meaning. A throwaway comparison with bash on random lines still runs in slice 2. Settled in chat: "perfect! go for it!".
 
 ## Build order
 
@@ -632,6 +656,10 @@ Each slice ends with `cargo fmt --check`, `cargo clippy --all-targets --locked -
 None yet.
 
 ## Amendments
+
+### A-5 (2026-12-06): the property tests type words the way people do
+
+The first property only fed the parser words quoted wholly in one style and joined by one space, so `a"b c"d`, runs of blanks and tabs, and the error path were left to the table. Now each word is one to three pieces, each quoted its own way, joined by runs of spaces and tabs, and a second property cuts the closing quote off a last word and expects that quote's message. Each was seen failing: tabs no longer splitting words (shrunk to two `''` words with a tab between them), and the two messages swapped (shrunk to `'a`). Renamed: `any_word` → `any_text`; `any_word` now builds a word from `Piece`s. Approved in chat: "go for 1 and 2 then!". Touches D-8, the `line.rs` test skeleton and the Rationale table.
 
 ### A-4 (2026-12-06): a line with a NUL byte fails on its own
 
