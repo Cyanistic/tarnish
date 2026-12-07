@@ -5,10 +5,10 @@ edition = "2024"
 publish = false
 
 [dependencies]
-ctrlc = "3.5"
 mitsein = "0.10"
-nix = { version = "0.31", default-features = false, features = ["fs"] }   # Errno::desc, unistd::access
-rustyline = "19"
+nix = { version = "0.31", default-features = false, features = ["fs"] }   # Errno::desc, unistd::access, fcntl
+rustyline = { version = "19", features = ["buffer-redux"] }   # buffer-redux keeps keys typed ahead
+signal-hook = { version = "0.4", default-features = false }   # flag::register
 winnow = "1.0"
 
 [dev-dependencies]

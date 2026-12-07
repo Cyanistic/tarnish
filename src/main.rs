@@ -11,7 +11,7 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use crate::command::{Command, Flow};
-use crate::error::{AppError, err};
+use crate::error::AppError;
 use crate::input::{Input, Next};
 use crate::line::Line;
 
@@ -20,9 +20,9 @@ use crate::line::Line;
 /// `Input::ends_at` picks end the loop, and returning is the one way tarnish ends
 /// (FR-002, FR-021). A line that isn't valid UTF-8 fails on its own (D-4).
 fn main() -> ExitCode {
-    let mut input = match start() {
+    let mut input = match Input::open() {
         Ok(input) => input,
-        // D-3: without its guard or its input, tarnish can't do its job.
+        // D-3: without its input, tarnish can't do its job.
         Err(e) => {
             report(&e);
             return ExitCode::from(e.code().status());
@@ -50,18 +50,6 @@ fn main() -> ExitCode {
         };
     }
     ExitCode::from(last)
-}
-
-/// Installs the Ctrl-C guard, then opens the input. Either failing ends tarnish
-/// with status 1 (D-3).
-fn start() -> Result<Input, AppError> {
-    // Ctrl-C reaches every process in the terminal's foreground group, tarnish
-    // included. A handler that does nothing keeps tarnish alive, and unlike ignoring
-    // the signal it isn't passed on, so the program tarnish starts still stops
-    // (decision 6). rustyline swaps in its own handler while it reads a line, then
-    // puts this one back.
-    ctrlc::set_handler(|| {}).map_err(|e| err!(Failed, "installing the Ctrl-C guard: {e}"))?;
-    Input::open()
 }
 
 /// Split, give meaning, run. Every `?` here lands in `main`'s one `report`.

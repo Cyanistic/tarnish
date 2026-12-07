@@ -46,10 +46,11 @@ impl Program {
         let status = match start_and_wait(&mut program) {
             // A file the OS doesn't know how to start, like a script without `#!`, runs
             // with `sh` (POSIX 2.9.1.6, FR-032). macOS's C library does this on its own,
-            // and Linux's doesn't.
+            // and Linux's doesn't. `--` keeps a path that starts with `-` from being
+            // read as one of `sh`'s options.
             Err(e) if e.raw_os_error().map(Errno::from_raw) == Some(Errno::ENOEXEC) => {
                 let mut sh = process::Command::new("/bin/sh");
-                start_and_wait(sh.arg(&self.path).args(args))
+                start_and_wait(sh.arg("--").arg(&self.path).args(args))
             }
             started => started,
         }
