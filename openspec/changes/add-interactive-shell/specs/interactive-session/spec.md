@@ -7,7 +7,7 @@ Using tarnish at a terminal: the prompt it shows, editing a line and recalling e
 ## ADDED Requirements
 
 ### Requirement: The prompt shows where the user is
-When stdin is a terminal, tarnish SHALL show a prompt before each line: the current directory, with `$HOME` and anything below it written from `~`, then `$ `. When the last status isn't 0, ` [N]` SHALL sit between them.
+When stdin and stderr are both terminals, tarnish SHALL show a prompt before each line: the current directory, with `$HOME` and anything below it written from `~`, then `$ `. When the last status isn't 0, ` [N]` SHALL sit between them.
 
 #### Scenario: Inside home
 - **GIVEN** the current directory is `$HOME/src` and the last status is 0
@@ -24,8 +24,13 @@ When stdin is a terminal, tarnish SHALL show a prompt before each line: the curr
 - **WHEN** tarnish waits for a line
 - **THEN** the prompt is `/private/tmp [127] $ `
 
+#### Scenario: stderr sent to a file
+- **GIVEN** stdin is a terminal and stderr goes to a file
+- **WHEN** tarnish starts
+- **THEN** it shows no prompt and reads lines as it reads a pipe, as POSIX `sh` requires
+
 ### Requirement: Lines can be edited and recalled
-When stdin is a terminal, ← and → SHALL move within the line, and ↑ and ↓ SHALL step through lines entered earlier in the same session. Nothing SHALL be saved between sessions.
+When stdin and stderr are both terminals, ← and → SHALL move within the line, and ↑ and ↓ SHALL step through lines entered earlier in the same session. Nothing SHALL be saved between sessions.
 
 #### Scenario: Recalling a line
 - **GIVEN** the user entered `ls -la` earlier in the session

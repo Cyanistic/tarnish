@@ -7,7 +7,7 @@ The one format every error tarnish reports uses, so a user can always tell what 
 ## ADDED Requirements
 
 ### Requirement: Errors name what failed, on what, and why
-Every error tarnish reports SHALL go to stderr as `tarnish: `, then the builtin's name when a builtin failed, then the path or command involved, then the reason. A reason that comes from the operating system SHALL use the OS's own wording, with nothing appended.
+Every error tarnish reports SHALL go to stderr as `tarnish: `, then the builtin's name when a builtin failed, then the path or command involved, then the reason. A reason that comes from the operating system SHALL be the error's standard short description, such as `No such file or directory`, with nothing appended.
 
 #### Scenario: A builtin error
 - **WHEN** the user enters `cd /nope`

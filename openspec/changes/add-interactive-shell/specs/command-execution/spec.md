@@ -2,7 +2,7 @@
 
 ## Purpose
 
-What a command name means and how tarnish runs it: builtins first, then a named file or a program found on `PATH`, started with the user's arguments and waited for, with bash's statuses when it can't run.
+What a command name means and how tarnish runs it: builtins first, then a named file or a program found on `PATH`, started with the user's arguments and waited for, with POSIX's statuses when it can't run.
 
 ## ADDED Requirements
 
@@ -54,6 +54,14 @@ A program SHALL run with the parsed arguments, the command as typed for its own 
 - **WHEN** the user enters `sh -c 'echo $0'`
 - **THEN** it prints `sh`, not the full path of the file found on `PATH`
 
+### Requirement: A script without #! runs with sh
+A file the OS won't start because it doesn't know the format, such as an executable script without a `#!` line, SHALL run with `/bin/sh`, given its path and the arguments, as POSIX requires.
+
+#### Scenario: A script without #!
+- **GIVEN** an executable `./hello` that holds `echo hi` and no `#!` line
+- **WHEN** the user enters `./hello`
+- **THEN** it prints `hi` and the last status is 0
+
 ### Requirement: The last status comes from the program
 After a program ends, the last status SHALL be its exit code, or 128 plus the number of the signal that ended it.
 
@@ -66,7 +74,7 @@ After a program ends, the last status SHALL be its exit code, or 128 plus the nu
 - **THEN** the last status is 143
 
 ### Requirement: A command that can't run reports why
-When a command can't run, tarnish SHALL report why on stderr and set the status: 127 when the command isn't found on `PATH` or a named file doesn't exist; 126 when the file is found but the user may not run it, or it is a directory. When the only match on `PATH` can't be run, the message SHALL name its full path.
+When a command can't run, tarnish SHALL report why on stderr and set the status: 127 when the command isn't found on `PATH` or a named file doesn't exist, including a path that runs through a file; 126 when a named file is found but the user may not run it, or it is a directory. A directory on `PATH` SHALL be passed over. When the only match on `PATH` can't be run, the message SHALL name its full path.
 
 #### Scenario: Not found on PATH
 - **WHEN** the user enters `nosuchcmd`
@@ -75,6 +83,10 @@ When a command can't run, tarnish SHALL report why on stderr and set the status:
 #### Scenario: A named file that doesn't exist
 - **WHEN** the user enters `./nope`
 - **THEN** stderr shows `tarnish: ./nope: No such file or directory` and the last status is 127
+
+#### Scenario: A path through a file
+- **WHEN** the user enters `/etc/hosts/x`
+- **THEN** stderr shows `tarnish: /etc/hosts/x: Not a directory` and the last status is 127
 
 #### Scenario: A named file without execute permission
 - **GIVEN** `notes.txt` exists without execute permission

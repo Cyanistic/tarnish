@@ -7,7 +7,7 @@ Running lines that arrive through a pipe or file instead of a terminal: no promp
 ## ADDED Requirements
 
 ### Requirement: Piped lines run in order without a prompt
-When stdin is not a terminal, tarnish SHALL show no prompt and do no line editing. It SHALL run each line in order, keep going after a line fails, and at the end of input exit with the last status. A line that doesn't parse, or an `exit` that fails, SHALL instead end tarnish with that line's status, as POSIX requires of a non-interactive shell.
+When stdin or stderr is not a terminal, tarnish SHALL show no prompt and do no line editing. It SHALL run each line in order, keep going after a line fails, and at the end of input exit with the last status. A line that doesn't parse, or an `exit` that fails, SHALL instead end tarnish with that line's status, as POSIX requires of a non-interactive shell.
 
 #### Scenario: A script with a failure in the middle
 - **WHEN** `printf 'cd /usr\ncd /nope\npwd\nfalse\n'` is piped into tarnish
@@ -23,6 +23,14 @@ When reading from a pipe, tarnish SHALL read no further than the end of the line
 #### Scenario: A program reads the next line
 - **WHEN** the lines `sh -c 'read x; echo got:$x'` and `payload` are piped into tarnish
 - **THEN** it prints `got:payload`, and tarnish never runs `payload` as a command
+
+### Requirement: A pipe left nonblocking is read like any other
+When a read answers "try again" because the pipe was left in nonblocking mode, tarnish SHALL switch the pipe back to blocking and read again, reporting nothing.
+
+#### Scenario: The next line arrives late
+- **GIVEN** tarnish's stdin is a pipe in nonblocking mode
+- **WHEN** the line `echo next` arrives after tarnish has started reading
+- **THEN** stdout shows `next`, stderr shows nothing, and tarnish exits with status 0
 
 ### Requirement: A line that isn't valid UTF-8 fails on its own
 A piped line that isn't valid UTF-8 SHALL run nothing, SHALL report `tarnish: input is not valid UTF-8`, and SHALL set the last status to 1. The lines after it SHALL still run.

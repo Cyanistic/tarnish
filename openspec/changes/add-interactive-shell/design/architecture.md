@@ -1,6 +1,6 @@
 # add-interactive-shell: architecture
 
-Status: Locked on 2026-12-05 (Plannotator, "LGTM"), amended through A-6.
+Status: Locked on 2026-12-05 (Plannotator, "LGTM"), amended through A-7.
 
 ## Summary
 
@@ -35,7 +35,7 @@ No code exists yet. The constraints come from the locked product paper, `AGENTS.
 
 From the product paper (`design/product.md`):
 
-- Two input sources: a terminal, with a prompt and line editing (`:243`, FR-001), or a pipe, with neither (`:244`, FR-002).
+- Two input sources: a terminal, with a prompt and line editing (`:243`, FR-001), or a pipe, with neither (`:244`, FR-002). (A-7) A terminal means stdin and stderr both are, as POSIX `sh` defines an interactive shell.
 - (A-2) From a pipe, tarnish reads no further than the line it is about to run, so a program it starts reads the lines after it (FR-002, product A-1).
 - `|`, `$` and the like are plain text (`:254`, FR-009).
 - Builtins win over `PATH`, a `/` in the command skips `PATH`, and the `PATH` search skips files that aren't executable (`:260` to `:262`).
@@ -76,6 +76,8 @@ Facts checked by probe:
 | In bash and dash, an unquoted `$X` holding `a b` becomes two words, `"$X"` stays one, and `$EMPTY` alone runs nothing with status 0 (A-1) | expansion sits between parsing and `resolve` and can change how many words there are, so `resolve` takes the finished words |
 | std's `Command::new` searches `PATH` itself when the path has no `/`: with `PATH` unset, a found `./date` ran `/bin/date` (A-1) | `resolve` hands `run` a path that contains a `/` |
 | A file with only another user's execute bit (mode `0001`) passes a mode-bit check but can't be run; bash skips it and runs the next match (A-1) | the `PATH` search asks the OS with `access` |
+| (A-7) An empty pipe in nonblocking mode answers a read with `WouldBlock`. Whoever started tarnish can leave it that way, and so can a program it ran, since the program's stdin and tarnish's duplicate share one set of flags. bash and dash switch it back to blocking and read again. | `Input::Pipe` clears `O_NONBLOCK` when a read comes back `WouldBlock`, then reads again |
+| (A-7) std's `Command` starts programs with `posix_spawnp`. On macOS that falls back to `sh` for a script without `#!`, and plain `posix_spawn` fails with `Exec format error`; glibc's `posix_spawnp` doesn't fall back | `Program::run` itself runs the file with `/bin/sh` when starting it fails with `ENOEXEC` |
 
 ## Candidate shapes
 
@@ -156,11 +158,11 @@ Shapes 2 and 3 make the deeper pit: a program that wasn't found can't reach `run
 | Box | Owns |
 |---|---|
 | main loop | the `Input` and the last status, the only state tarnish stores. It is the one place errors are printed and the one place that ends the process. (A-6) After printing an error it asks `Input` whether that error ends tarnish. |
-| `Input` | stdin. `Terminal` holds rustyline's editor and this session's history; ~~`Pipe` holds plain lines.~~ (A-2) `Pipe` holds its own handle on stdin and reads it one byte at a time up to each newline, so a program it starts reads from right after its line. Hands back a line, Ctrl-C at the prompt, or the end of input. (A-6) A failed read is an error, not the end of input. `Input` also says which errors end tarnish, because POSIX 2.8.1 decides that by whether the shell is interactive: input that can't be read ends any shell, and a script, which is what piped input is, also ends at a line that doesn't parse and at a failed `exit`. |
+| `Input` | stdin. `Terminal` holds rustyline's editor and this session's history; ~~`Pipe` holds plain lines.~~ (A-2) `Pipe` holds its own handle on stdin and reads it one byte at a time up to each newline, so a program it starts reads from right after its line. Hands back a line, Ctrl-C at the prompt, or the end of input. (A-6) A failed read is an error, not the end of input. (A-7) `Terminal` only when stdin and stderr are both terminals. A pipe left in nonblocking mode that answers "try again" hasn't failed: `Pipe` switches it back to blocking and reads again. `Input` also says which errors end tarnish, because POSIX 2.8.1 decides that by whether the shell is interactive: input that can't be read ends any shell, and a script, which is what piped input is, also ends at a line that doesn't parse and at a failed `exit`. |
 | prompt | nothing. Built fresh before each read from the current folder, `HOME` and the last status. |
 | `Line` | the quoting rules. ~~A private lexer turns text into words; the parser turns words into structure.~~ (A-1) A private winnow grammar, one named parser per rule, turns text into words. Pure: no files, no environment. |
 | `resolve` | what words mean: builtin recognition, each builtin's arguments (`CdTarget`, `ExitWith`, each `TryFrom<&[String]>`), the `PATH` search, and the not-found, permission and directory checks. Reads the filesystem; changes nothing. (A-1) It asks the OS with `access` whether the user may run each `PATH` match, keeps searching past the ones they can't, and hands `run` a path that contains a `/`. |
-| `run` | the side effects: changing folder, printing it, starting a program and waiting for it. The running program belongs to `run` only while it waits. `PWD` is handed to each program from the current folder at that moment. |
+| `run` | the side effects: changing folder, printing it, starting a program and waiting for it. (A-7) A file the OS won't start because it doesn't know the format runs with `/bin/sh`, as POSIX 2.9.1.6 requires. The running program belongs to `run` only while it waits. `PWD` is handed to each program from the current folder at that moment. |
 | `AppError` | one error type for the whole program: an `ErrorCode` that maps to the status, and the message after `tarnish: `. |
 | Ctrl-C guard | a handler that does nothing, so tarnish survives Ctrl-C while the program it started gets the default action. |
 
@@ -192,13 +194,13 @@ Shapes 2 and 3 make the deeper pit: a program that wasn't found can't reach `run
 4. **One `AppError` with an `ErrorCode`, built with a small `err!(Code, "fmt", args)`.** Every error ends the same way, printed and turned into a status, so nothing would match on separate types. ~~The codes: `Failed` 1, `Usage` 2, `CannotRun` 126, `NotFound` 127.~~ (A-6) The codes: `Failed` 1, `ExitTooMany` 1, `Usage` 2, `CannotRun` 126, `NotFound` 127, `Unreadable` 128. `exit 1 2` gets a code of its own because it sets 1 like `Failed` but ends piped input like `Usage`. Rejected: an error type per step (only adds conversions), `anyhow` and `thiserror` (Ship's pattern is owned and small).
 5. **rustyline for line editing.** Rejected: reedline (larger, built for nushell), a hand-written raw-mode editor (thousands of lines beside the point), and plain `read_line` (fails FR-001).
 6. **ctrlc for the Ctrl-C guard.** Rejected: ignoring SIGINT (the program inherits the ignore), calling `sigaction` through nix or libc (`unsafe`), and signal-hook's `flag::register` (needs a flag nothing reads).
-7. **The OS's wording from `nix::errno::Errno::desc`,** pinned to the nix version rustyline already uses. Rejected: `io::Error`'s own text (adds `(os error N)`), a hand-written table (drifts from the OS and misses cases), and `libc::strerror` (`unsafe`).
+7. **The OS's wording from `nix::errno::Errno::desc`,** pinned to the nix version rustyline already uses. Rejected: `io::Error`'s own text (adds `(os error N)`), a hand-written table (drifts from the OS and misses cases), and `libc::strerror` (`unsafe`). (A-7) `desc` is nix's own table. It matches the C library on the errors tarnish's messages show most (`No such file or directory`, `Permission denied`, `Not a directory`, `Is a directory`) but not on every rare one: it says `Try again` and `Bad file number` where macOS says `Resource temporarily unavailable` and `Bad file descriptor`. So the promise is the error's standard short description, not the OS's exact text.
 8. **`PWD` handed to each program with `Command::env`.** Rejected: `std::env::set_var` (`unsafe` in edition 2024, and it stores what can be derived).
 9. **`HOME` read with `std::env::var_os`.** Rejected: `std::env::home_dir` (falls back to the password file).
 10. **The `PATH` search written in tarnish,** with `std::env::split_paths` and file metadata, (A-1) plus `nix::unistd::access` to ask whether this user may run each match. Rejected: the `which` crate (`AGENTS.md:9` counts this as tarnish's own).
 11. **`Input` as an enum of two sources.** Rejected: a trait. The two sources are known and fixed, so dynamic dispatch would buy nothing.
 12. **Ship's lints and a pinned toolchain,** plus five that hold this paper's invariants: `unsafe_code = "forbid"`, clippy's `print_stderr` and `print_stdout`, `disallowed-methods` for `std::env::home_dir`, and `struct_excessive_bools` with `fn_params_excessive_bools` at a limit of 0. The toolchain is pinned to 1.100.0. Rejected: rules in prose only, and the bool lints for Ship too, where they flag about ten real yes/no settings. (A-3) `disallowed-methods` also refuses `std::io::stderr`, so the report writes with `writeln!` instead of `eprintln!`, which panics when stderr is a pipe nobody reads.
-13. (A-2) **Piped input read one byte at a time** from a duplicate of stdin (`as_fd().try_clone_to_owned()`, made into a `File`), stopping at each newline. The duplicate shares its read position with the stdin each program inherits, so the program starts right after tarnish's line. Rejected: `io::stdin().lines()` (its buffer reads ahead), reading a block and seeking back (a pipe can't seek), and wrapping fd 0 in a `File` directly (`unsafe`).
+13. (A-2) **Piped input read one byte at a time** from a duplicate of stdin (`as_fd().try_clone_to_owned()`, made into a `File`), stopping at each newline. The duplicate shares its read position with the stdin each program inherits, so the program starts right after tarnish's line. Rejected: `io::stdin().lines()` (its buffer reads ahead), reading a block and seeking back (a pipe can't seek), and wrapping fd 0 in a `File` directly (`unsafe`). (A-7) A read that comes back `WouldBlock` clears `O_NONBLOCK` with `nix::fcntl` and reads again, as bash and dash do. Clearing it once at start wouldn't be enough, because a program tarnish runs can set it again.
 
 ## Risks and unknowns
 
@@ -211,6 +213,10 @@ Shapes 2 and 3 make the deeper pit: a program that wasn't found can't reach `run
 - **Builtins inside pipelines.** bash runs a builtin in a pipeline in a separate process. That choice belongs to the pipes feature and is out of scope here.
 
 ## Amendments
+
+### A-7 (2026-12-07): the final review's fixes
+
+Follows product A-7. `Input::Pipe` switches a pipe left nonblocking back to blocking, `run` hands a file the OS won't start to `/bin/sh`, and only stdin and stderr both being terminals makes tarnish interactive. Decision 7's promise is narrowed to nix's standard descriptions. Approved in chat: "sunds good. go for it". Touches Context, the facts table, Structure (`Input`, `run`), and decisions 7 and 13.
 
 ### A-6 (2026-12-06): POSIX first
 

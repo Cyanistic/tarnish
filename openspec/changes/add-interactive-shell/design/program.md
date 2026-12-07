@@ -1,6 +1,6 @@
 # add-interactive-shell: program
 
-Status: Locked on 2026-12-05 (Plannotator, "LGTM"), amended through A-6.
+Status: Locked on 2026-12-05 (Plannotator, "LGTM"), amended through A-7.
 
 ## Summary
 
@@ -76,7 +76,7 @@ publish = false
 [dependencies]
 ctrlc = "3.5"
 mitsein = "0.10"
-nix = { version = "0.31", default-features = false, features = ["fs"] }   # Errno::desc, unistd::access
+nix = { version = "0.31", default-features = false, features = ["fs"] }   # Errno::desc, unistd::access, (A-7) fcntl
 rustyline = "19"
 winnow = "1.0"
 
@@ -196,6 +196,7 @@ use std::fs::File;
 use std::io::{self, IsTerminal, Write};
 use std::os::fd::AsFd;
 
+use nix::fcntl::{FcntlArg, OFlag, fcntl};                              // A-7
 use rustyline::error::ReadlineError;
 use rustyline::{Config, DefaultEditor};
 
@@ -203,7 +204,7 @@ use crate::error::{AppError, ErrorCode, err, reason};
 
 /// Where lines come from, decided once at start.
 pub enum Input {
-    /// stdin is a terminal: prompt, line editing, and this session's history,
+    /// (A-7) stdin and stderr are both terminals: prompt, line editing, and this session's history,
     /// kept by rustyline with `auto_add_history` (FR-001). Boxed: the editor is
     /// large next to `Pipe`'s one file handle.
     Terminal(Box<DefaultEditor>),
@@ -224,7 +225,8 @@ pub enum Next {
 }
 
 impl Input {
-    /// `Terminal` when stdin is a terminal, otherwise `Pipe` over
+    /// `Terminal` when (A-7) stdin and stderr are both terminals, as POSIX `sh`
+    /// defines an interactive shell, otherwise `Pipe` over
     /// `io::stdin().as_fd().try_clone_to_owned()`.
     pub fn open() -> Result<Self, AppError>;
     /// Waits for the next line. `last` only feeds the prompt. (A-6) An `Err` is one
@@ -240,8 +242,13 @@ impl Input {
 
 /// One piped line, read a byte at a time up to its `\n`. A line that isn't valid
 /// UTF-8, or that holds a NUL byte, is an error for that line only (D-4, A-4). A
-/// failed read is `Unreadable`: `reading input: {reason}` (FR-031, A-6).
+/// failed read is `Unreadable`: `reading input: {reason}` (FR-031, A-6). (A-7) A read
+/// that comes back `WouldBlock` hasn't failed: `set_blocking`, then read again.
 fn read_piped(pipe: &File) -> Result<Next, AppError>;
+
+/// (A-7) Clears `O_NONBLOCK`, which whoever started tarnish, or a program it ran,
+/// may have left on the pipe (architecture decision 13). A failure is `Unreadable`.
+fn set_blocking(pipe: &File) -> Result<(), AppError>;
 
 /// `~/src [1] $ `, built fresh from the current folder, `HOME` and the last status (FR-024).
 fn prompt(last: u8) -> String;
@@ -475,6 +482,7 @@ use std::path::PathBuf;
 use std::process;
 
 use mitsein::vec1::Vec1;
+use nix::errno::Errno;                                                 // A-7
 use nix::unistd::{AccessFlags, access};
 
 use crate::error::{AppError, err, reason};
@@ -495,11 +503,12 @@ impl Program {
 
     /// Starts the program with tarnish's stdin, stdout, stderr and environment, plus
     /// `PWD` from the current folder (FR-018), and waits. The status is the exit code,
-    /// or 128 plus the signal that ended it (FR-016).
+    /// or 128 plus the signal that ended it (FR-016). (A-7) A file the OS won't start
+    /// for its format (`ENOEXEC`) runs as `/bin/sh {path} {args}` (FR-032).
     pub fn run(self) -> Result<u8, AppError>;
 
-    /// The path as typed: 127 when it doesn't exist, 126 for a directory or any
-    /// other reason it can't be reached (FR-017).
+    /// The path as typed: 127 when it doesn't exist (A-7) or runs through a file, 126
+    /// for a directory or any other reason it can't be reached (FR-017).
     fn at(name: &str) -> Result<PathBuf, AppError>;
 
     /// The first file on `PATH` this user may run, asked with `access` (decision 10).
@@ -508,6 +517,10 @@ impl Program {
     /// full path and 126 if nothing later can run (FR-014, U-1).
     fn on_path(name: &str) -> Result<PathBuf, AppError>;
 }
+
+/// (A-7) Starts `command` with `PWD` from the current folder, and waits. `run` calls it
+/// once for the program, and again with `/bin/sh` on `ENOEXEC`.
+fn start_and_wait(command: &mut process::Command) -> io::Result<process::ExitStatus>;
 ```
 
 `src/error.rs` (slice 1):
@@ -590,7 +603,7 @@ struct Case {
 fn run(script: &str) -> process::Output;
 
 #[test]
-fn piped_p1_scenarios_match_bash();
+fn piped_p1_scenarios();
 ```
 
 `README.md` (started in slice 1, updated by every slice that changes what a user sees, finished in slice 4; see D-6).
@@ -669,17 +682,23 @@ Each slice ends with `cargo fmt --check`, `cargo clippy --all-targets --locked -
 
    (A-6) Then one more commit for POSIX's error rules. Files: `error.rs` (`ExitTooMany`, `Unreadable`), `input.rs` (`ends_at`, a failed read), `main.rs` (asks `ends_at`), `builtin.rs` (`exit 1 2` as `ExitTooMany`), `tests/smoke.rs`, `README.md`. Delivers: piped input ends at an unclosed quote (2), `exit abc` (2) and `exit 1 2` (1), and `tarnish < /tmp` prints `tarnish: reading input: Is a directory` and exits 128. FR-002, FR-022, FR-031. Checks: smoke cases for the unclosed quote and `exit abc` each followed by `echo next`, which no longer runs, and `exit 1 2`; a probe for the failed read.
 
+   (A-7) Then one commit for the final review's fixes. Files: `input.rs` (`set_blocking`), `program.rs` (`/bin/sh` on `ENOEXEC`, `NotADirectory` as not found, `start_and_wait`), `tests/smoke.rs` (a script without `#!`, the rename), `README.md`. Delivers: an executable script without `#!` prints its output on Linux too, `/etc/hosts/x` sets 127, and a pipe left nonblocking is read on instead of ending tarnish. FR-017, FR-031, FR-032. Checks: the smoke case for the script, seen failing on Linux CI before the fix; probes for a pipe left nonblocking by whoever started tarnish and by a program it ran, and for `/etc/hosts/x`.
+
 4. **The terminal, the README and the final pass.**
    Files: `input.rs` (`Terminal`, `prompt`, Ctrl-D), `main.rs` (`start` with the Ctrl-C guard), `README.md` (finished, including the design and "what I'd add next").
    Delivers: typing into tarnish in a terminal, with the prompt, editing, history and Ctrl-C behaving as in the product paper, and the README FR-029 asks for, naming every feature in the product paper's first non-goal. FR-001, FR-023 to FR-026, FR-028 to FR-030.
    Needs: slices 1 to 3. Its probes walk all of them.
-   Checks: a pseudo-terminal probe (Python's `pty`, with `pyte` to read the screen) covering the four prompt forms in Interface, Ctrl-C at the prompt (line dropped, status unchanged), Ctrl-C during `sleep 30` (prompt shows `[130]`, tarnish stays), ↑ bringing back an earlier line, ← and → moving the cursor, and Ctrl-D printing `exit` on stderr and exiting with the last status, (A-6) and tarnish staying after `exit abc`, `exit 1 2` and an unclosed quote. CI can't see any of this; that is the smoke test's stated blind spot. Then the final pass: a fresh probe across every P1 and P2 scenario, SC-002's script comparing stdout, stderr and status with bash for every behavior where bash, zsh and dash agree, CI passing on the commit to share (SC-004), and a read of the README against FR-029.
+   Checks: a pseudo-terminal probe (Python's `pty`, with `pyte` to read the screen) covering the four prompt forms in Interface, Ctrl-C at the prompt (line dropped, status unchanged), Ctrl-C during `sleep 30` (prompt shows `[130]`, tarnish stays), ↑ bringing back an earlier line, ← and → moving the cursor, and Ctrl-D printing `exit` on stderr and exiting with the last status, (A-6) and tarnish staying after `exit abc`, `exit 1 2` and an unclosed quote, (A-7) and no prompt when stderr goes to a file. CI can't see any of this; that is the smoke test's stated blind spot. Then the final pass: a fresh probe across every P1 and P2 scenario, SC-002's script comparing stdout, stderr and status with bash for every behavior where bash, zsh and dash agree, CI passing on the commit to share (SC-004), and a read of the README against FR-029.
 
 ## Deviation log
 
 None yet.
 
 ## Amendments
+
+### A-7 (2026-12-07): the final review's fixes
+
+Follows product and architecture A-7. `read_piped` calls a new `set_blocking` when a read comes back `WouldBlock`, `Program::run` starts the program through a new `start_and_wait` and retries with `/bin/sh` on `ENOEXEC`, `Program::at` gives 127 for a path through a file, and `Input::open` picks `Terminal` only when stdin and stderr are both terminals. The fixes land as one commit after slice 3's. Renamed: `piped_p1_scenarios_match_bash` → `piped_p1_scenarios`, since some of its cases now differ from bash on purpose. Approved in chat: "sunds good. go for it". Touches the `Cargo.toml`, `input.rs`, `program.rs` and `tests/smoke.rs` skeletons, and the slice 3 and 4 checks.
 
 ### A-6 (2026-12-06): POSIX first
 
