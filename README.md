@@ -2,11 +2,36 @@
 
 tarnish is a small shell written in Rust. The goal is a shell that runs any program on your `PATH`, has `cd`, `pwd` and `exit` built in, and follows the POSIX shell standard while it does it. Where the standard leaves it up to the shell, tarnish does what bash does, so your bash habits keep working.
 
-It's still early. Right now it reads commands from a pipe, one line at a time, splits each line into words with bash's quoting rules, and runs it as a program or as one of the builtins. There's no prompt yet.
+You type a line, tarnish splits it into words with bash's quoting rules, and runs it as a program or as one of the builtins. At a terminal you get a prompt, line editing and history, and from a pipe it runs the lines as a script.
 
 ## Building and running
 
 You need Rust. The repo pins the toolchain in `rust-toolchain.toml`, so rustup grabs the right version on its own.
+
+```sh
+cargo run
+```
+
+```text
+~/Documents/projects/tarnish $ echo "two  spaces" 'single quoted' a"b c"d
+two  spaces single quoted ab cd
+~/Documents/projects/tarnish $ cd /tmp
+/private/tmp $ nosuchcmd --flag
+tarnish: nosuchcmd: command not found
+/private/tmp [127] $ ls | wc
+ls: |: No such file or directory
+ls: wc: No such file or directory
+/private/tmp [1] $ sleep 30
+^C
+/private/tmp [130] $ cd
+~ $ exit 3
+```
+
+The prompt is the folder you're in, written from `~` when it's inside your home folder, and the last status in brackets when it wasn't 0. Left and right move around the line, up and down go through the lines you typed this session, and nothing gets saved once you quit. Ctrl-C on a half-typed line drops it and leaves the status alone, since nothing ran. Ctrl-C while a program runs stops the program and not tarnish, so you get the prompt back with `[130]`. Ctrl-D on an empty line prints `exit` and quits with the last status, like bash.
+
+All of that only happens when both stdin and stderr are a terminal, which is how POSIX decides a shell is interactive. Anything else, like a pipe or `2> log.txt`, gets no prompt and no editing. The prompt and the editing go to the terminal itself and never to stdout, so `cargo run > out.txt` keeps the prompt out of the file, same as bash.
+
+From a pipe it reads the lines as a script:
 
 ```sh
 cargo build
@@ -97,7 +122,7 @@ A `cd` that fails leaves you where you were, and `cd` on its own goes to `$HOME`
 
 `pwd` prints the path the OS hands back, with symlinks resolved. On a Mac `/tmp` is a link to `/private/tmp`, so after `cd /tmp` tarnish prints `/private/tmp` where bash prints `/tmp`. bash keeps its own copy of the path you typed to show you, and tarnish doesn't keep the current folder anywhere, it just asks the OS every time. Same story with `cd /tmp/..`, which ends up in `/private`, the folder above where the link actually points, where bash takes you to `/`.
 
-`exit` ends tarnish with the last status, or with the number you give it wrapped into 0 to 255 like bash does it, so `exit 300` gives 44 and `exit -1` gives 255. The number has to fit in 64 bits, and anything bigger counts as not a number. If the argument isn't a number, bash, zsh and dash all do something different, so tarnish goes with POSIX. It prints bash's error and sets the status to 2 (or 1 for `exit 1 2`), and in a script it stops right there instead of running the rest with a status nobody meant.
+`exit` ends tarnish with the last status, or with the number you give it wrapped into 0 to 255 like bash does it, so `exit 300` gives 44 and `exit -1` gives 255. The number has to fit in 64 bits, and anything bigger counts as not a number. If the argument isn't a number, bash, zsh and dash all do something different, so tarnish goes with POSIX. It prints bash's error and sets the status to 2 (or 1 for `exit 1 2`). At a terminal it keeps running so you can fix the typo, and in a script it stops right there instead of running the rest with a status nobody meant.
 
 ```sh
 printf 'exit abc\necho never runs\n' | target/debug/tarnish; echo "status $?"
@@ -115,3 +140,39 @@ cargo test
 ```
 
 This runs a table of quoting cases against the parser, one for each rule above, and two property tests. One takes random words (any text, including `|`, `$` and non-ASCII), types each one as a few pieces quoted different ways and checks it parses back to the same words. The other cuts the closing quote off the last word and checks the error names the right quote. It also runs a smoke test that pipes a few scripts through the real binary and checks stdout, stderr and the exit status. CI runs it, plus clippy and rustfmt, on Linux and macOS for every push.
+
+CI has no terminal, so the prompt, the keys and Ctrl-C don't get tested there. I checked those by driving tarnish through a pseudo-terminal with a script that types the keys and reads the screen back.
+
+## How it's designed
+
+Every line goes through the same three steps, in `run_line` in `src/main.rs`:
+
+```rust
+let line: Line = text.parse()?;
+let Line::Command(words) = line else {
+    return Ok(Flow::Continue(last));
+};
+let command = Command::resolve(words)?;
+command.run(last)
+```
+
+`Line` (`src/line.rs`) only knows quoting. It turns the text into words and nothing else, so `cd` is just a word at that point. `Command::resolve` (`src/command.rs`) decides what the words mean, either one of the builtins or a program it found on `PATH`, and it only looks at the filesystem. `run` is the only step that changes anything, like starting a program or moving to another folder.
+
+The line between splitting and meaning sits where bash puts it. bash decides what a command is after it expands variables (`X=exit; $X 7` exits with 7), so variables need a spot between the two steps, and with this split they get one without moving anything else.
+
+Every error is one `AppError` with an `ErrorCode` (`src/error.rs`), and the code decides the exit status in one `match`. Each `?` in `run_line` ends up in `main`, which prints `tarnish: ` and the message in one place. `AppError` has no `From<io::Error>` on purpose, so an io error doesn't compile until it says what tarnish was doing and to which file.
+
+`Input` (`src/input.rs`) is an enum, `Terminal` or `Pipe`, picked once at start. `Terminal` wraps rustyline for the prompt, editing and history. `Pipe` reads stdin one byte at a time so it never takes a line that belongs to the program it runs. `Input` also decides which errors end tarnish, since POSIX says a script stops at a line it can't parse and a terminal doesn't.
+
+For Ctrl-C, tarnish installs a handler that does nothing. Ignoring the signal would be simpler, but the program you start inherits an ignore, so `sleep` wouldn't stop either. A handler doesn't carry over, so the program gets Ctrl-C and tarnish doesn't.
+
+## What I'd add next
+
+Right now `|`, `>`, `$` and the rest are plain text, so each of these is something new to build rather than something to undo.
+
+- Pipes, `;`, `&&` and `||`: `Line` grows from one list of words into a list of commands joined by these, and `run` starts them and wires them up.
+- Redirects (`<`, `>`, `>>`): parsed into `Line` next to the words, then applied when `run` starts the program.
+- Background `&`: start the program and don't wait, which needs a list of jobs to check on.
+- Variables and command substitution (`$(...)`): a new expansion step between `Line` and `resolve`, so `resolve` still gets the final words.
+- `~` expansion and wildcards (`*`, `?`, `[...]`): the same expansion step, after variables.
+- Comments: the grammar stops at a `#` that starts a word.
