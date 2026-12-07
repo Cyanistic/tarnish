@@ -1,6 +1,6 @@
 # add-interactive-shell: product
 
-Status: Locked on 2026-12-05 (Plannotator, "LGTM"), amended through A-7.
+Status: Locked on 2026-12-05 (Plannotator, "LGTM"), amended through A-8.
 
 ## Summary
 
@@ -87,6 +87,14 @@ Input and keys:
 | Ctrl-C during `sleep 5` | sleep stops, the shell stays, 130 | not probed | not probed | bash's behavior |
 | Ctrl-C at the prompt | drops the line, status unchanged | drops the line, 130 | drops the line, 130 | U-2 |
 | Ctrl-D on an empty line | prints `exit`, exits with the last status | prints a newline, same status | prints a newline, same status | U-3 |
+| (A-8) Ctrl-\ during `sleep 30` | `sleep` stops, `Quit: 3`, the shell stays, 131 | same, with `zsh: quit` | same as bash | `sleep` stops, tarnish stays, 131, no message (U-6) |
+| (A-8) `kill -TERM` or `kill -QUIT` sent to the shell at its prompt | stays | stays | stays | stays, as POSIX `sh` requires (ASYNCHRONOUS EVENTS) |
+| (A-8) Ctrl-C during `sleep 5`, in a script piped into the shell | the shell ends too, by SIGINT | same | same | same: POSIX `sh` takes the standard action when not interactive |
+| (A-8) `echo one` and `echo two` typed while `sleep 1` runs | both run | both run | both run | both run |
+| (A-8) two lines pasted at the prompt | each runs as it arrives | both wait on the line for Enter, then run | each runs as it arrives | each runs as it arrives |
+| (A-8) `head -n 1` and a line for it, typed in one burst | `head` gets the line | not probed | not probed | the line runs as a command (Non-goals) |
+| (A-8) a program leaves its terminal stdin nonblocking | the next program reads it blocking | same | same, after `sh: turning off NDELAY mode` | same, quietly: POSIX `sh` turns blocking reads back on (STDIN) |
+| (A-8) history kept at a terminal | 500 lines, repeats kept | 30 lines, repeats kept | none | 500 lines, repeats kept: POSIX asks for at least 128 |
 
 Quoting, where all three agree (each bracket is one argument):
 
@@ -181,6 +189,21 @@ Given the user ran `ls -la` earlier in the session,
 when they press ↑,
 then `ls -la` is back on the line to edit, and ← and → move the cursor.
 
+(A-8) Given `sleep 30` is running,
+when the user presses Ctrl-\,
+then `sleep` stops and tarnish shows its prompt with `[131]`.
+
+(A-8) Given tarnish is at its prompt,
+when it gets SIGTERM or SIGQUIT from `kill`,
+then it keeps running.
+
+(A-8) Given `sleep 1` is running,
+when the user types `echo one` and `echo two`, each followed by Enter,
+then both run once `sleep` ends.
+
+(A-8) Given the user pastes `echo one` and `echo two` as two lines,
+then each runs in turn.
+
 Tested on its own by driving `tarnish` through a pseudo-terminal (Python's `pty` module), because piped input has no prompt or line editing.
 
 ### P3: A reviewer can read, build and judge it
@@ -209,9 +232,12 @@ Keys, when ~~input is a terminal~~ (A-7) stdin and stderr are both terminals:
 | Key | At the prompt | While a program runs |
 |---|---|---|
 | Ctrl-C | drops the line, shows a fresh prompt | reaches the program; tarnish stays |
+| (A-8) Ctrl-\ | drops the line, like Ctrl-C | reaches the program; tarnish stays |
 | Ctrl-D | on an empty line: prints `exit`, exits with the last status | reaches the program as end of its input |
 | ← → | move within the line | |
 | ↑ ↓ | step through this session's earlier lines | |
+
+(A-8) Keys typed while a program runs wait for the next prompt, and pasted lines run one at a time, as if typed.
 
 Messages, on stderr, with the status each sets:
 
@@ -250,6 +276,7 @@ status 1
 - (A-7) `CDPATH`, and the `-L` and `-P` options of `cd` and `pwd`. POSIX requires them. tarnish ignores `CDPATH` and treats `-L` and `-P` like any other argument.
 - Continuation lines. A line is always complete, so an unclosed quote is an error rather than a `> ` prompt for more.
 - Tab completion and a saved history file.
+- (A-8) Handing a typed-ahead line to the program it was meant for. Typed in one burst, `head -n 1` and a line for `head` give `head` that line in bash, which reads keys one at a time; tarnish's line editor reads them in blocks, so the line waits for tarnish and runs as a command once `head` ends.
 - Job control: `&`, Ctrl-Z, `fg`, `bg`.
 - A startup file like `.bashrc`.
 - Running a script file (`tarnish script.sh`) or `tarnish -c '...'`.
@@ -260,10 +287,10 @@ status 1
 
 Reading input:
 
-- **FR-001** When ~~stdin is a terminal~~ (A-7) stdin and stderr are both terminals, which is how POSIX `sh` defines an interactive shell, tarnish MUST show the prompt (FR-024) and read each line with line editing: ← and → move within the line, and ↑ and ↓ step through lines entered earlier in the same session. Nothing is saved between sessions.
+- **FR-001** When ~~stdin is a terminal~~ (A-7) stdin and stderr are both terminals, which is how POSIX `sh` defines an interactive shell, tarnish MUST show the prompt (FR-024) and read each line with line editing: ← and → move within the line, and ↑ and ↓ step through lines entered earlier in the same session. Nothing is saved between sessions. (A-8) The last 500 lines are kept, repeats included, as bash keeps them.
 - **FR-002** When ~~stdin is not a terminal~~ (A-7) stdin or stderr isn't a terminal, tarnish MUST show no prompt and do no line editing. It MUST run each line in order, keep going after a line fails, and at end of input exit with the last status. (A-6) A line that doesn't parse (FR-010) or an `exit` that fails (FR-022) MUST instead end tarnish with that line's status, as POSIX requires of a non-interactive shell (2.8.1). (A-1) It MUST read no further than the end of the line it is about to run, so a program it starts reads the lines that follow, as POSIX `sh` requires (STDIN section) and bash and zsh do.
 - **FR-003** An empty or blank line MUST run nothing and leave the last status unchanged.
-- **FR-031** (A-6) When input can't be read, tarnish MUST report `tarnish: reading input: ` with the OS's reason and exit with status 128, at a terminal or from a pipe, as POSIX requires (2.8.1, and `sh`, EXIT STATUS). (A-7) A read that answers "try again" because the pipe was left in nonblocking mode hasn't failed: tarnish MUST switch the pipe back to blocking and read again, as bash and dash do.
+- **FR-031** (A-6) When input can't be read, tarnish MUST report `tarnish: reading input: ` with the OS's reason and exit with status 128, at a terminal or from a pipe, as POSIX requires (2.8.1, and `sh`, EXIT STATUS). (A-7) A read that answers "try again" because the pipe was left in nonblocking mode hasn't failed: tarnish MUST switch the pipe back to blocking and read again, as bash and dash do. (A-8) Before reading each line, at a terminal too, tarnish MUST switch stdin back to blocking reads, as POSIX `sh` requires (STDIN), so a program that left it nonblocking doesn't break the next program that reads it.
 
 Words and quoting:
 
@@ -298,9 +325,11 @@ Builtins:
 
 The prompt and keys:
 
-- **FR-024** The prompt MUST be the current directory, with `$HOME` and anything below it written from `~`, followed by `$ `. When the last status isn't 0, ` [N]` MUST sit between them: `~/src [1] $ `.
+- **FR-024** The prompt MUST be the current directory, with `$HOME` and anything below it written from `~`, followed by `$ `. When the last status isn't 0, ` [N]` MUST sit between them: `~/src [1] $ `. (A-8) A `HOME` of `/`, or an empty one, isn't written as `~`, as in bash.
 - **FR-025** Ctrl-C at the prompt MUST drop the line being typed and show a fresh prompt, leaving the last status unchanged (U-2).
-- **FR-026** Ctrl-C while a program runs MUST reach the program. tarnish MUST keep running and show the prompt once the program ends.
+- **FR-026** Ctrl-C while a program runs MUST reach the program. tarnish MUST keep running and show the prompt once the program ends. (A-8) The same holds for Ctrl-\.
+- **FR-033** (A-8) At a terminal (FR-001), tarnish MUST survive SIGINT, SIGQUIT and SIGTERM, as POSIX `sh` requires of an interactive shell (ASYNCHRONOUS EVENTS), while the program it runs gets each signal's default action. From a pipe (FR-002) it MUST take each signal's default action, so Ctrl-C ends it along with the program, as it ends bash, zsh and dash.
+- **FR-034** (A-8) At a terminal, keys typed while a program runs MUST wait for the next prompt, and lines pasted together MUST run one after another, as if typed.
 
 Errors:
 
@@ -342,6 +371,10 @@ These came up in chat and belong to the next paper, not this one:
 - Ctrl-C reaches every process in the terminal's foreground group, tarnish included, so tarnish has to survive it while the program takes it (FR-025, FR-026).
 
 ## Amendments
+
+### A-8 (2026-12-07): slice 4's review fixes
+
+A review of slice 4 found tarnish falling short of POSIX and bash at a terminal, all probed on 2026-12-07 against bash, zsh and dash. `kill -TERM` or `kill -QUIT` at the prompt, and Ctrl-\ while a program ran, ended tarnish, where POSIX `sh` says an interactive shell survives them; from a pipe, Ctrl-C left tarnish running the rest of the script, where POSIX takes the standard action and all three shells end (FR-033). Lines typed while a program ran were lost after the first, and two pasted lines ran as one broken command (FR-034). A program that left its terminal stdin nonblocking broke the next one (FR-031). History kept 100 lines and dropped repeats, where bash keeps 500 with repeats and POSIX asks for at least 128 (FR-001). A typed-ahead line meant for a program joins the non-goals, and FR-024 now says what the prompt already did with a `HOME` of `/`. Approved in chat: "sounds good! make those fixes!". Touches Prior art, the P2 terminal story, Interface, Non-goals, FR-001, FR-024, FR-026 and FR-031; adds FR-033 and FR-034.
 
 ### A-7 (2026-12-07): the final review's fixes
 

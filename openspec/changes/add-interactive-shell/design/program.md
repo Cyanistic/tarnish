@@ -1,6 +1,6 @@
 # add-interactive-shell: program
 
-Status: Locked on 2026-12-05 (Plannotator, "LGTM"), amended through A-7.
+Status: Locked on 2026-12-05 (Plannotator, "LGTM"), amended through A-8.
 
 ## Summary
 
@@ -37,7 +37,7 @@ How the skeleton expresses the architecture:
 | `resolve` | `Command::resolve` in `command.rs` picks the builtin by name; argument types are in `builtin.rs`; the `PATH` search is `Program::find` in `program.rs` |
 | `run` | `Command::run` hands off to `Builtin::run` or `Program::run` |
 | `AppError` | `error.rs` |
-| Ctrl-C guard | `main.rs`, installed by `start` before the input opens |
+| signal guard | ~~`main.rs`, installed by `start` before the input opens~~ (A-8) `input.rs`: `catch_signals`, called by `Input::open` when it picks `Terminal` |
 
 The patterns each new item follows:
 
@@ -74,10 +74,11 @@ edition = "2024"
 publish = false
 
 [dependencies]
-ctrlc = "3.5"
 mitsein = "0.10"
 nix = { version = "0.31", default-features = false, features = ["fs"] }   # Errno::desc, unistd::access, (A-7) fcntl
-rustyline = "19"
+# (A-8) buffer-redux keeps keys typed ahead; signal-hook makes rustyline share tarnish's signal library
+rustyline = { version = "19", features = ["buffer-redux", "signal-hook"] }
+signal-hook = { version = "0.4", default-features = false }   # (A-8) flag::register, in place of ctrlc
 winnow = "1.0"
 
 [dev-dependencies]
@@ -151,7 +152,7 @@ jobs:
       - run: cargo test --locked
 ```
 
-`src/main.rs` (slice 1; the Ctrl-C guard in `start` arrives in slice 4):
+`src/main.rs` (slice 1; ~~the signal guard in `start` arrives in slice 4~~ (A-8) `main` opens the input itself, and the signal guard lives in `input.rs`):
 
 ```rust
 //! tarnish: a small interactive shell.
@@ -166,19 +167,16 @@ mod program;
 use std::process::ExitCode;
 
 use crate::command::{Command, Flow};
-use crate::error::{AppError, err};
+use crate::error::AppError;                                            // A-8
 use crate::input::{Input, Next};
 use crate::line::Line;
 
 /// Owns the input and the last status, the only state tarnish keeps. Each line
 /// goes through `run_line`; `Flow::Exit`, `Next::End` and an error that
 /// `Input::ends_at` picks (A-6) end the loop, and returning is the one way tarnish
-/// ends (FR-002, FR-021).
+/// ends (FR-002, FR-021). (A-8) A failure in `Input::open` ends tarnish with status 1
+/// (D-3).
 fn main() -> ExitCode;
-
-/// Installs the Ctrl-C guard (a handler that does nothing, decision 6), then opens
-/// the input. Either failing ends tarnish with status 1 (D-3).
-fn start() -> Result<Input, AppError>;
 
 /// Split, give meaning, run. Every `?` here lands in `main`'s one `report`.
 fn run_line(text: &str, last: u8) -> Result<Flow, AppError>;
@@ -195,10 +193,13 @@ fn report(e: &AppError);
 use std::fs::File;
 use std::io::{self, IsTerminal, Write};
 use std::os::fd::AsFd;
+use std::sync::atomic::AtomicBool;                                     // A-8
 
 use nix::fcntl::{FcntlArg, OFlag, fcntl};                              // A-7
 use rustyline::error::ReadlineError;
 use rustyline::{Config, DefaultEditor};
+use signal_hook::consts::{SIGINT, SIGQUIT, SIGTERM};                   // A-8
+use signal_hook::flag;                                                 // A-8
 
 use crate::error::{AppError, ErrorCode, err, reason};
 
@@ -227,11 +228,13 @@ pub enum Next {
 impl Input {
     /// `Terminal` when (A-7) stdin and stderr are both terminals, as POSIX `sh`
     /// defines an interactive shell, otherwise `Pipe` over
-    /// `io::stdin().as_fd().try_clone_to_owned()`.
+    /// `io::stdin().as_fd().try_clone_to_owned()`. (A-8) Picking `Terminal` also runs
+    /// `catch_signals`, then builds the editor with `editor`.
     pub fn open() -> Result<Self, AppError>;
     /// Waits for the next line. `last` only feeds the prompt. (A-6) An `Err` is one
     /// bad line, or input that can't be read (`Unreadable`): at a terminal, any
-    /// rustyline error other than Ctrl-C and Ctrl-D.
+    /// rustyline error other than Ctrl-C and Ctrl-D. (A-8) First it calls
+    /// `set_blocking` on stdin, at a terminal too (FR-031).
     pub fn read(&mut self, last: u8) -> Result<Next, AppError>;
 
     /// (A-6) Whether tarnish ends at an error with this code instead of reading on
@@ -248,7 +251,22 @@ fn read_piped(pipe: &File) -> Result<Next, AppError>;
 
 /// (A-7) Clears `O_NONBLOCK`, which whoever started tarnish, or a program it ran,
 /// may have left on the pipe (architecture decision 13). A failure is `Unreadable`.
-fn set_blocking(pipe: &File) -> Result<(), AppError>;
+/// (A-8) Takes any `AsFd`: `read` passes stdin before every line, and `read_piped`
+/// passes the pipe when a read comes back `WouldBlock`.
+fn set_blocking(input: impl AsFd) -> Result<(), AppError>;
+
+/// (A-8) The flag the signal guard raises. Nothing reads it: having a handler is the
+/// point (architecture decision 6).
+static CAUGHT: AtomicBool = AtomicBool::new(false);
+
+/// (A-8) Registers `CAUGHT` for SIGINT, SIGQUIT and SIGTERM, so an interactive tarnish
+/// survives them and the program it starts, which doesn't inherit a handler, still
+/// gets their default action (FR-026, FR-033).
+fn catch_signals() -> Result<(), AppError>;
+
+/// (A-8) rustyline's editor: `auto_add_history`, 500 lines with repeats kept (FR-001),
+/// `PreferTerm`, the cursor-position check, and bracketed paste off (FR-034).
+fn editor() -> Result<DefaultEditor, AppError>;
 
 /// `~/src [1] $ `, built fresh from the current folder, `HOME` and the last status (FR-024).
 fn prompt(last: u8) -> String;
@@ -504,7 +522,7 @@ impl Program {
     /// Starts the program with tarnish's stdin, stdout, stderr and environment, plus
     /// `PWD` from the current folder (FR-018), and waits. The status is the exit code,
     /// or 128 plus the signal that ended it (FR-016). (A-7) A file the OS won't start
-    /// for its format (`ENOEXEC`) runs as `/bin/sh {path} {args}` (FR-032).
+    /// for its format (`ENOEXEC`) runs as `/bin/sh -- {path} {args}` (FR-032, A-8).
     pub fn run(self) -> Result<u8, AppError>;
 
     /// The path as typed: 127 when it doesn't exist (A-7) or runs through a file, 126
@@ -641,7 +659,7 @@ Each invariant from the architecture paper, and what holds it in the skeleton:
 | writing output can fail without a panic | `print_stdout`; `pwd` uses `writeln!` |
 | (A-6) piped input ends where POSIX ends a script | `Input::ends_at`, the one match that decides which `ErrorCode`s end tarnish; `main` asks it after `report` |
 | tarnish never reads past the line it runs | `Input::Pipe` reads a byte at a time; `clippy.toml` refuses `Stdin::lock`, `lines` and `read_line`; the smoke test's `head -n 1` case |
-| tarnish survives Ctrl-C and the program doesn't | `start` installs the guard before `Input::open`; slice 4's pseudo-terminal probe |
+| tarnish survives Ctrl-C ~~and the program doesn't~~ (A-8), Ctrl-\ and SIGTERM at a terminal, and the program doesn't | ~~`start` installs the guard before `Input::open`~~ (A-8) `Input::open` calls `catch_signals` when it picks `Terminal`; slice 4's pseudo-terminal probe |
 
 ## Decisions to confirm
 
@@ -649,7 +667,7 @@ D-1 to D-7 settled as recommended in chat on 2026-12-05: "i agree with your sugg
 
 1. **D-1: the smoke check is a Rust integration test,** `tests/smoke.rs`, which `cargo test` already runs on both systems in CI. The other choice is a shell script that CI runs as its own step. Recommendation: the Rust test. It needs nothing extra in CI and no shell tricks that differ between bash 3.2 and 5.
 2. **D-2: with `PATH` unset, tarnish searches `/usr/bin:/bin`.** bash, zsh and dash all still run `date` when `PATH` is unset, each from its own built-in list, and `/usr/bin` and `/bin` are the only folders all three lists share (both are also in macOS's `getconf PATH`). An empty `PATH` means only the current folder, as in bash and dash (zsh finds nothing). The product paper didn't cover this, so it went into FR-014 as product amendment A-2. Recommendation: `/usr/bin:/bin`.
-3. **D-3: a failure while starting ends tarnish with status 1.** This covers installing the Ctrl-C guard, duplicating stdin, and starting the line editor. Each of these is close to impossible, and carrying on would silently break FR-026, FR-002 or FR-001. Recommendation: report the error and exit 1.
+3. **D-3: a failure while starting ends tarnish with status 1.** This covers installing the signal guard, duplicating stdin, and starting the line editor. Each of these is close to impossible, and carrying on would silently break FR-026, FR-002 or FR-001. Recommendation: report the error and exit 1.
 4. **D-4: a piped line that isn't valid UTF-8 fails on its own.** The message is `tarnish: input is not valid UTF-8`, with status 1, and the next line still runs (FR-002). The other choice is replacing the bad bytes, which would hand the program different bytes than the user wrote. Recommendation: fail that line. (A-4) A line holding a NUL byte fails the same way, with `tarnish: input has a NUL byte`. POSIX says shell input "shall consist of characters and shall not contain the NUL character" (`sh`, INPUT FILES, https://pubs.opengroup.org/onlinepubs/9799919799/utilities/sh.html), so both halves of that rule get the same treatment. bash and dash drop the byte instead.
 5. **D-5: Ctrl-D's `exit` goes to stderr.** That's where bash writes it, checked through a pseudo-terminal, so `tarnish > out.txt` doesn't put `exit` in the file. Recommendation: stderr.
 6. **D-6: README authorship.** Each slice updates the README for what it changed, written in Cyan's voice (the `style` skill's voice reference). Slice 4 drafts the design section and "what I'd add next", and Cyan rewrites them before sharing. Recommendation: as written.
@@ -663,7 +681,7 @@ Before slice 1: `git init`, commit the papers, `AGENTS.md`, `docs/` and `.agents
 Each slice ends with `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings` and `cargo test --locked` passing locally, then CI passing on both systems once the repository exists. Each probe is a throwaway script that drives the real binary and compares it with bash, and it is deleted afterwards. Behavior a user can see lands together with its README update.
 
 1. **Run a program from piped input.**
-   Files: `Cargo.toml`, `Cargo.lock`, `clippy.toml`, `rust-toolchain.toml`, `.gitignore`, `ci.yml`, `main.rs` (without the Ctrl-C guard), `error.rs`, `input.rs` (`Pipe` only), `line.rs` (`words`, `word`, `bare`, `blanks`, so words are split on blanks only), `command.rs` (`Command::Program` only), `program.rs`, `tests/smoke.rs`, `README.md`.
+   Files: `Cargo.toml`, `Cargo.lock`, `clippy.toml`, `rust-toolchain.toml`, `.gitignore`, `ci.yml`, `main.rs` (without the signal guard), `error.rs`, `input.rs` (`Pipe` only), `line.rs` (`words`, `word`, `bare`, `blanks`, so words are split on blanks only), `command.rs` (`Command::Program` only), `program.rs`, `tests/smoke.rs`, `README.md`.
    Delivers: `printf '/bin/echo hi\nnosuchcmd\n' | tarnish` prints `hi`, then `tarnish: nosuchcmd: command not found`, and exits 127. FR-002, FR-003, FR-004 (blanks), FR-013 to FR-017, FR-027.
    Needs: nothing.
    Checks: smoke cases for running a program, `nosuchcmd` (127), a file without execute permission (126), a directory (126), and `head -n 1` followed by `payload` printing `payload`. A probe compared with bash: U-1's full path, a mode-`0001` file skipped for a later match (FR-014), `./closed/x` (126), an empty `PATH` entry running `./x`, `PATH` unset (D-2), and a program killed by `TERM` (143).
@@ -685,16 +703,22 @@ Each slice ends with `cargo fmt --check`, `cargo clippy --all-targets --locked -
    (A-7) Then one commit for the final review's fixes. Files: `input.rs` (`set_blocking`), `program.rs` (`/bin/sh` on `ENOEXEC`, `NotADirectory` as not found, `start_and_wait`), `tests/smoke.rs` (a script without `#!`, the rename), `README.md`. Delivers: an executable script without `#!` prints its output on Linux too, `/etc/hosts/x` sets 127, and a pipe left nonblocking is read on instead of ending tarnish. FR-017, FR-031, FR-032. Checks: the smoke case for the script, seen failing on Linux CI before the fix; probes for a pipe left nonblocking by whoever started tarnish and by a program it ran, and for `/etc/hosts/x`.
 
 4. **The terminal, the README and the final pass.**
-   Files: `input.rs` (`Terminal`, `prompt`, Ctrl-D), `main.rs` (`start` with the Ctrl-C guard), `README.md` (finished, including the design and "what I'd add next").
+   Files: `input.rs` (`Terminal`, `prompt`, Ctrl-D), `main.rs` (`start` with the signal guard), `README.md` (finished, including the design and "what I'd add next").
    Delivers: typing into tarnish in a terminal, with the prompt, editing, history and Ctrl-C behaving as in the product paper, and the README FR-029 asks for, naming every feature in the product paper's first non-goal. FR-001, FR-023 to FR-026, FR-028 to FR-030.
    Needs: slices 1 to 3. Its probes walk all of them.
    Checks: a pseudo-terminal probe (Python's `pty`, with `pyte` to read the screen) covering the four prompt forms in Interface, Ctrl-C at the prompt (line dropped, status unchanged), Ctrl-C during `sleep 30` (prompt shows `[130]`, tarnish stays), ↑ bringing back an earlier line, ← and → moving the cursor, and Ctrl-D printing `exit` on stderr and exiting with the last status, (A-6) and tarnish staying after `exit abc`, `exit 1 2` and an unclosed quote, (A-7) and no prompt when stderr goes to a file. CI can't see any of this; that is the smoke test's stated blind spot. Then the final pass: a fresh probe across every P1 and P2 scenario, SC-002's script comparing stdout, stderr and status with bash for every behavior where bash, zsh and dash agree, CI passing on the commit to share (SC-004), and a read of the README against FR-029.
+
+   (A-8) Then one commit for slice 4's review fixes. Files: `Cargo.toml` and `Cargo.lock` (signal-hook in place of ctrlc, rustyline's features), `input.rs` (`catch_signals`, `editor`, `set_blocking` before every line), `main.rs` (`start` removed), `program.rs` (`--`), `README.md`. Delivers: at a terminal tarnish survives `kill -TERM`, `kill -QUIT` and Ctrl-\, keeps lines typed while a program runs, runs pasted lines in turn, keeps 500 lines of history with repeats, and hands each program a blocking stdin; from a pipe, Ctrl-C ends it. FR-001, FR-026, FR-031, FR-033, FR-034. Checks: a pseudo-terminal probe for each of those, compared with bash, zsh and dash, plus the slice 4 checks again.
 
 ## Deviation log
 
 None yet.
 
 ## Amendments
+
+### A-8 (2026-12-07): slice 4's review fixes
+
+Follows product and architecture A-8. `Input::open` installs the signal guard itself, through a new `catch_signals` using signal-hook, so `main.rs` loses `start` and ctrlc leaves the build. A new `editor` sets rustyline up, `set_blocking` takes any `AsFd` and runs on stdin before every line, and the `/bin/sh` fallback passes `--` before the path. The fixes land as one commit after slice 4's. Approved in chat: "sounds good! make those fixes!". Renamed: Ctrl-C guard → signal guard. Touches the file map, the `Cargo.toml`, `main.rs`, `input.rs` and `program.rs` skeletons, Invariants, D-3, and slice 4.
 
 ### A-7 (2026-12-07): the final review's fixes
 
