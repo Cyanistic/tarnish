@@ -78,7 +78,7 @@ What the builtins `cd`, `pwd` and `exit` do with their arguments, how each one f
 - **THEN** tarnish reports the write error, sets the status to 1, and keeps running
 
 ### Requirement: exit ends tarnish
-`exit` SHALL end tarnish with the last status, and `exit N` SHALL end it with N wrapped into 0 to 255.
+`exit` SHALL end tarnish with the last status, and `exit N` SHALL end it with N wrapped into 0 to 255. N SHALL fit in a signed 64-bit number; a larger one isn't a whole number.
 
 #### Scenario: Bare exit after a failure
 - **GIVEN** the last command was `false`
@@ -105,6 +105,10 @@ What the builtins `cd`, `pwd` and `exit` do with their arguments, how each one f
 - **GIVEN** stdin is a terminal
 - **WHEN** the user enters `exit 1 2`
 - **THEN** stderr shows `tarnish: exit: too many arguments`, the last status is 1, and tarnish reads the next line
+
+#### Scenario: A number past 64 bits
+- **WHEN** `printf 'exit 99999999999999999999\n'` is piped into tarnish
+- **THEN** stderr shows `tarnish: exit: 99999999999999999999: numeric argument required`, and tarnish exits with status 2
 
 #### Scenario: From a pipe
 - **WHEN** `printf 'exit abc\necho next\n'` is piped into tarnish

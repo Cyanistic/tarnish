@@ -84,8 +84,12 @@ A line that ends inside a quote SHALL run nothing, SHALL report `tarnish: unclos
 - **THEN** nothing runs, stderr shows `tarnish: unclosed double quote`, and the last status is 2
 
 ### Requirement: A backslash at the end of a line is dropped
-A backslash that is the last character of a line SHALL be dropped. tarnish has no continuation lines.
+A lone backslash that is the last character of a line, one no other backslash escapes, SHALL be dropped. tarnish has no continuation lines.
 
 #### Scenario: Trailing backslash
 - **WHEN** the user enters `echo abc\`
 - **THEN** it prints `abc`
+
+#### Scenario: An escaped backslash at the end
+- **WHEN** the user enters `echo abc\\`
+- **THEN** it prints `abc\`

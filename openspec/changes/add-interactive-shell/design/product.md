@@ -1,6 +1,6 @@
 # add-interactive-shell: product
 
-Status: Locked on 2026-12-05 (Plannotator, "LGTM"), amended through A-6.
+Status: Locked on 2026-12-05 (Plannotator, "LGTM"), amended through A-7.
 
 ## Summary
 
@@ -40,8 +40,10 @@ Running programs:
 |---|---|---|---|---|
 | `nosuchcmd` | `bash: nosuchcmd: command not found`, 127 | `zsh: command not found: nosuchcmd`, 127 | `dash: nosuchcmd: not found`, 127 | bash's wording, 127 |
 | `./nope` (no such file) | `./nope: No such file or directory`, 127 | `no such file or directory: ./nope`, 127 | `./nope: not found`, 127 | bash's wording, 127 |
+| (A-7) `/etc/hosts/x` (a path through a file) | `/etc/hosts/x: Not a directory`, 126 | `not a directory: /etc/hosts/x`, 127 | `/etc/hosts/x: not found`, 127 | bash's wording, 127: POSIX gives 127 to a named file that doesn't exist (2.9.1.6) |
 | a file without execute permission | `Permission denied`, 126 | `permission denied`, 126 | `Permission denied`, 126 | bash's wording, 126 |
 | a directory: `/tmp` | `/tmp: is a directory`, 126 | `permission denied: /tmp`, 126 | `/tmp: Permission denied`, 126 | bash's wording, 126 |
+| (A-7) an executable script without a `#!` line | runs it | runs it | runs it | runs it with `/bin/sh`, as POSIX requires (2.9.1.6) |
 | PATH holds a non-executable `foo` before an executable one | runs the executable one | same | same | same |
 | PATH holds only a non-executable `only` | names the full path, 126 | names `only`, 126 | names `only`, 126 | U-1 |
 | `pwd` when `/bin/pwd` is on PATH | the builtin runs | same | same | same |
@@ -53,6 +55,7 @@ Builtins:
 | Input | bash | zsh | dash | tarnish |
 |---|---|---|---|---|
 | `cd /tmp` then `pwd` (`/tmp` links to `/private/tmp` on macOS) | `/tmp` | `/tmp` | `/tmp` | `/private/tmp` |
+| (A-7) `cd /tmp/..` then `pwd` | `/` | `/` | `/` | `/private`, the folder above where the link points |
 | `cd /nope` | `cd: /nope: No such file or directory`, 1 | `cd: no such file or directory: /nope`, 1 | `cd: can't cd to /nope`, 2 | bash's wording, 1 |
 | (A-6) `cd ''` | stays, 0 | stays, 0 | stays, 0 | `cd: : No such file or directory`, 1: POSIX makes an empty name an error |
 | (A-6) `cd -- /usr`, `pwd --` | `--` dropped | same | same | same, as POSIX's utility syntax guidelines require |
@@ -77,6 +80,8 @@ Input and keys:
 | an unclosed quote at end of input | error, 2 | error, 1 | error, 2 | U-5 |
 | (A-6) an unclosed quote, then `echo next`, piped | stops, 2 | stops, 1 | stops, 2 | stops, 2 (POSIX 2.8.1) |
 | (A-6) piped input that can't be read (stdin is a folder) | stops quietly | same | same | `tarnish: reading input: Is a directory`, 128 (POSIX 2.8.1 and `sh`, EXIT STATUS) |
+| (A-7) a pipe left in nonblocking mode, its next line arriving late | reads on | reads on | prints `turning off NDELAY mode`, reads on | reads on, quietly |
+| (A-7) stdin a terminal, stderr sent to a file | not interactive: no prompt | interactive | interactive, its prompt goes to the file | not interactive, as POSIX `sh` defines it |
 | `echo abc\` at end of input | prints `abc` | same | same | U-4 |
 | a piped script whose line `sh -c 'read x; echo got:$x'` is followed by `payload` | prints `got:payload` | same | prints `got:`, then `payload: not found` | bash's (A-1) |
 | Ctrl-C during `sleep 5` | sleep stops, the shell stays, 130 | not probed | not probed | bash's behavior |
@@ -199,7 +204,7 @@ The prompt:
 /private/tmp [127] $                  the last status was not 0
 ```
 
-Keys, when input is a terminal:
+Keys, when ~~input is a terminal~~ (A-7) stdin and stderr are both terminals:
 
 | Key | At the prompt | While a program runs |
 |---|---|---|
@@ -213,6 +218,7 @@ Messages, on stderr, with the status each sets:
 ```text
 tarnish: nosuchcmd: command not found               127
 tarnish: ./nope: No such file or directory          127
+tarnish: /etc/hosts/x: Not a directory              127 (A-7)
 tarnish: ./notes.txt: Permission denied             126
 tarnish: /tmp: is a directory                       126
 tarnish: cd: /nope: No such file or directory       1
@@ -240,7 +246,8 @@ status 1
 
 - Pipes, redirects, `&&`, `||`, `;`, background `&`, variables, wildcards, `~` expansion, comments and command substitution. Their characters stay plain text until each is built (FR-009), and the README's "what I'd add next" covers them.
 - `cd -` and `OLDPWD`.
-- The logical `pwd`. After `cd /tmp` on macOS, tarnish prints `/private/tmp` where bash prints `/tmp`.
+- The logical `pwd`. After `cd /tmp` on macOS, tarnish prints `/private/tmp` where bash prints `/tmp`. (A-7) The same goes for `cd`: `cd /tmp/..` goes to `/private`, the folder above where the link points, where bash goes to `/`.
+- (A-7) `CDPATH`, and the `-L` and `-P` options of `cd` and `pwd`. POSIX requires them. tarnish ignores `CDPATH` and treats `-L` and `-P` like any other argument.
 - Continuation lines. A line is always complete, so an unclosed quote is an error rather than a `> ` prompt for more.
 - Tab completion and a saved history file.
 - Job control: `&`, Ctrl-Z, `fg`, `bg`.
@@ -253,10 +260,10 @@ status 1
 
 Reading input:
 
-- **FR-001** When stdin is a terminal, tarnish MUST show the prompt (FR-024) and read each line with line editing: ← and → move within the line, and ↑ and ↓ step through lines entered earlier in the same session. Nothing is saved between sessions.
-- **FR-002** When stdin is not a terminal, tarnish MUST show no prompt and do no line editing. It MUST run each line in order, keep going after a line fails, and at end of input exit with the last status. (A-6) A line that doesn't parse (FR-010) or an `exit` that fails (FR-022) MUST instead end tarnish with that line's status, as POSIX requires of a non-interactive shell (2.8.1). (A-1) It MUST read no further than the end of the line it is about to run, so a program it starts reads the lines that follow, as POSIX `sh` requires (STDIN section) and bash and zsh do.
+- **FR-001** When ~~stdin is a terminal~~ (A-7) stdin and stderr are both terminals, which is how POSIX `sh` defines an interactive shell, tarnish MUST show the prompt (FR-024) and read each line with line editing: ← and → move within the line, and ↑ and ↓ step through lines entered earlier in the same session. Nothing is saved between sessions.
+- **FR-002** When ~~stdin is not a terminal~~ (A-7) stdin or stderr isn't a terminal, tarnish MUST show no prompt and do no line editing. It MUST run each line in order, keep going after a line fails, and at end of input exit with the last status. (A-6) A line that doesn't parse (FR-010) or an `exit` that fails (FR-022) MUST instead end tarnish with that line's status, as POSIX requires of a non-interactive shell (2.8.1). (A-1) It MUST read no further than the end of the line it is about to run, so a program it starts reads the lines that follow, as POSIX `sh` requires (STDIN section) and bash and zsh do.
 - **FR-003** An empty or blank line MUST run nothing and leave the last status unchanged.
-- **FR-031** (A-6) When input can't be read, tarnish MUST report `tarnish: reading input: ` with the OS's reason and exit with status 128, at a terminal or from a pipe, as POSIX requires (2.8.1, and `sh`, EXIT STATUS).
+- **FR-031** (A-6) When input can't be read, tarnish MUST report `tarnish: reading input: ` with the OS's reason and exit with status 128, at a terminal or from a pipe, as POSIX requires (2.8.1, and `sh`, EXIT STATUS). (A-7) A read that answers "try again" because the pipe was left in nonblocking mode hasn't failed: tarnish MUST switch the pipe back to blocking and read again, as bash and dash do.
 
 Words and quoting:
 
@@ -267,7 +274,7 @@ Words and quoting:
 - **FR-008** Quoted and unquoted pieces with no space between them MUST form one word, and a word made only of quotes (`''`, `""`) MUST be an empty argument.
 - **FR-009** Every other character MUST be ordinary text, including the ones other shells give meaning to: `|`, `&`, `;`, `<`, `>`, `(`, `)`, `$`, `` ` ``, `*`, `?`, `[`, `~` and `#`.
 - **FR-010** A line that ends inside a quote MUST run nothing and report an error (U-5).
-- **FR-011** A backslash at the very end of a line MUST be dropped (U-4).
+- **FR-011** ~~A backslash at the very end of a line MUST be dropped (U-4).~~ (A-7) A lone backslash at the very end of a line, one no other backslash escapes, MUST be dropped (U-4). `abc\\` at the end still gives `abc\`.
 
 Running commands:
 
@@ -276,14 +283,16 @@ Running commands:
 - **FR-014** Any other command MUST be looked up in the directories of `PATH`, in order. The first executable file with that name runs; non-executable files with the name are skipped. (A-2) When `PATH` is unset, the search MUST use `/usr/bin:/bin`; an empty entry in `PATH` means the current directory.
 - **FR-015** A program MUST run with the parsed arguments, the command as typed for its own name (argv[0]), tarnish's environment and tarnish's terminal, and tarnish MUST wait for it to end.
 - **FR-016** After a program ends, the last status MUST be its exit code, or 128 plus the signal number when a signal ended it (130 for Ctrl-C).
-- **FR-017** When a command can't run, tarnish MUST report why and set the status: 127 when the command isn't found on `PATH` or a named file doesn't exist; 126 when the file is found but isn't executable or is a directory. Wording as in Interface.
+- **FR-017** When a command can't run, tarnish MUST report why and set the status: 127 when the command isn't found on `PATH` or a named file doesn't exist; 126 when the file is found but isn't executable or is a directory. Wording as in Interface. (A-7) A named path that runs through a file, like `/etc/hosts/x`, doesn't exist either, so it gets 127 with the OS's reason, `Not a directory`. A directory is 126 when the user names it; on `PATH` it is passed over, as bash does.
+
+- **FR-032** (A-7) A file the OS won't start because it doesn't know the format, such as an executable script without a `#!` line, MUST run with `/bin/sh`, given its path and the arguments, as POSIX requires (2.9.1.6) and bash, zsh and dash do.
 
 Builtins:
 
 - **FR-018** `cd DIR` MUST change the current directory to DIR, and `cd` alone to `$HOME`. On success the status is 0, and the `PWD` environment variable holds the new directory as the OS reports it, so programs tarnish starts see it. (A-6) A first argument `--` MUST be dropped, so `cd -- DIR` is `cd DIR` (POSIX's utility syntax guidelines). When `HOME` is set but empty, a bare `cd` MUST do nothing and set 0, as bash, zsh and dash do, since POSIX leaves it open.
 - **FR-019** `cd` MUST fail with status 1, leaving the directory unchanged, when `HOME` is unset (bare `cd`), when DIR is empty, as in `cd ''` (A-6, required by POSIX `cd`), or can't be entered (the message carries the OS's reason), or when given more than one argument.
 - **FR-020** `pwd` MUST print the current directory as the OS reports it; after `cd /tmp` on macOS that is `/private/tmp`. ~~Given any argument, it MUST fail with status 1.~~ (A-6) Given any argument other than a first `--`, it MUST fail with status 1.
-- **FR-021** `exit` MUST end tarnish with the last status, and `exit N` with N wrapped into 0 to 255 (`300` gives 44, `-1` gives 255).
+- **FR-021** `exit` MUST end tarnish with the last status, and `exit N` with N wrapped into 0 to 255 (`300` gives 44, `-1` gives 255). (A-7) N MUST fit in a signed 64-bit number; a larger one isn't a whole number (FR-022).
 - **FR-022** ~~`exit` with an argument that isn't a whole number, or with more than one argument, MUST report an error and set status 2, and tarnish MUST keep running.~~ (A-6) `exit` with an argument that isn't a whole number MUST report an error and set status 2, and with more than one argument MUST report an error and set status 1. At a terminal tarnish MUST then keep running; from a pipe it MUST end with that status (FR-002).
 - **FR-023** Ctrl-D on an empty line MUST act like `exit` with no argument, after printing `exit` (U-3).
 
@@ -306,7 +315,7 @@ The deliverable:
 ## Success criteria
 
 - **SC-001** Every P1 and P2 scenario passes on macOS. Every piped P1 scenario also passes on Linux (U-7).
-- **SC-002** For a piped script that exercises each behavior where bash, zsh and dash agree, tarnish's stdout and exit status equal bash's, and its stderr equals bash's once `bash: line N:` is replaced with `tarnish:`. ~~`pwd` through a symlink is the one expected difference.~~ (A-6) The expected differences are `pwd` through a symlink, and the cases where POSIX overrules all three shells: `cd ''` and input that can't be read.
+- **SC-002** For a piped script that exercises each behavior where bash, zsh and dash agree, tarnish's stdout and exit status equal bash's, and its stderr equals bash's once `bash: line N:` is replaced with `tarnish:`. ~~`pwd` through a symlink is the one expected difference.~~ (A-6) The expected differences are ~~`pwd`~~ (A-7) `cd` and `pwd` through a symlink, and the cases where POSIX overrules all three shells: `cd ''` and input that can't be read.
 - **SC-003** The lexer and parser tests hold at least one case for each of FR-004 to FR-011.
 - **SC-004** CI passes on the commit whose link is shared, with no clippy warnings.
 
@@ -333,6 +342,10 @@ These came up in chat and belong to the next paper, not this one:
 - Ctrl-C reaches every process in the terminal's foreground group, tarnish included, so tarnish has to survive it while the program takes it (FR-025, FR-026).
 
 ## Amendments
+
+### A-7 (2026-12-07): the final review's fixes
+
+A review of slices 1 to 3 against POSIX found three bugs and some gaps in this paper, all probed on 2026-12-07. A script without a `#!` line runs on macOS but not on Linux, where Rust starts programs through a C library call that doesn't fall back to `sh`; POSIX 2.9.1.6 requires that fallback, and bash, zsh and dash all have it (FR-032). `/etc/hosts/x` gave 126, where POSIX gives 127 to a named file that doesn't exist, as zsh and dash do; bash gives 126 (FR-017). A pipe left in nonblocking mode made tarnish quit with `reading input: Try again` and 128, where bash, zsh and dash read on (FR-031). POSIX `sh` counts a shell as interactive only when stdin and stderr are both terminals, as bash does; zsh and dash only look at stdin (FR-001, FR-002). `CDPATH` and `-L`/`-P` join the non-goals beside `cd -`, the logical `cd` joins the logical `pwd`, and FR-011 and FR-021 now say what the code already did. Approved in chat: "sunds good. go for it". Touches Prior art, Interface, Non-goals, FR-001, FR-002, FR-011, FR-017, FR-021, FR-031 and SC-002; adds FR-032.
 
 ### A-6 (2026-12-06): POSIX first
 
