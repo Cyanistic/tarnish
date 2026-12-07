@@ -44,4 +44,4 @@ Everything committed is public, including openspec papers, this file and commit 
 
 ## README
 
-The README is Cyan's own write-up, in his voice: what tarnish does, how it's designed, and what he'd add next. It's the first thing a reviewer reads, so it moves with the code, and a change to visible behavior lands together with its README update.
+The README is Cyan's own write-up, in his voice: what tarnish does, how it's designed, and what he'd add next. It's the first thing a reviewer reads, so it stays short (about 600 words) and moves with the code. A change to visible behavior updates the README only where it changes something the README already says. Its details and edge cases go in the specs, which the README links.
