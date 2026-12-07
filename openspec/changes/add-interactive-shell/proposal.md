@@ -31,6 +31,6 @@ None. There are no existing specs.
 ## Impact
 
 - New code: a single binary crate (`src/main.rs`, `input.rs`, `line.rs`, `command.rs`, `builtin.rs`, `program.rs`, `error.rs`), a smoke test in `tests/`, and a README.
-- New dependencies: `ctrlc`, `mitsein`, `nix`, `rustyline` and `winnow`; `proptest` and `tempfile` for tests only.
+- New dependencies: `mitsein`, `nix`, `rustyline`, `signal-hook` and `winnow`; `proptest` and `tempfile` for tests only.
 - New configuration: `Cargo.toml` with lints, `clippy.toml`, `rust-toolchain.toml` pinned to 1.100.0, and a CI workflow.
 - `prototype/` leaves the main branch for a throwaway branch.

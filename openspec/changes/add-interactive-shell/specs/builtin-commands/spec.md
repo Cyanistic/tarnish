@@ -97,12 +97,12 @@ What the builtins `cd`, `pwd` and `exit` do with their arguments, how each one f
 `exit` with an argument that isn't a whole number SHALL report an error and set the status to 2. `exit` with more than one argument SHALL report an error and set the status to 1. At a terminal tarnish SHALL keep running; from a pipe it SHALL end with that status, as POSIX requires of a non-interactive shell.
 
 #### Scenario: Not a number
-- **GIVEN** stdin is a terminal
+- **GIVEN** stdin and stderr are terminals
 - **WHEN** the user enters `exit abc`
 - **THEN** stderr shows `tarnish: exit: abc: numeric argument required`, the last status is 2, and tarnish reads the next line
 
 #### Scenario: Too many arguments
-- **GIVEN** stdin is a terminal
+- **GIVEN** stdin and stderr are terminals
 - **WHEN** the user enters `exit 1 2`
 - **THEN** stderr shows `tarnish: exit: too many arguments`, the last status is 1, and tarnish reads the next line
 

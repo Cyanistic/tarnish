@@ -32,15 +32,14 @@ The full list, with what was rejected and why, is `architecture.md`'s Key decisi
 - **One `AppError` with an `ErrorCode`.** The code decides the status in one table, as in Ship. It has no `From<io::Error>`, so a bare `?` on an io result doesn't compile. Rejected: an error type per step, anyhow and thiserror.
 - **The `PATH` search written in tarnish,** asking the OS with `access` and always handing std a path that contains `/`. Rejected: the `which` crate (finding programs is the domain this project owns) and reading mode bits (wrong for files only another user can run).
 - **Piped input read one byte at a time** from a duplicate of stdin, so a program tarnish starts reads the lines after its own (POSIX `sh`, STDIN). Rejected: std's buffered lines, which read ahead.
-- **rustyline for the terminal and ctrlc for the Ctrl-C guard.** Rejected: a hand-written line editor, and ignoring SIGINT (the program would inherit the ignore).
+- **rustyline for the terminal and signal-hook for the signal guard.** At a terminal, tarnish catches SIGINT, SIGQUIT and SIGTERM with handlers that do nothing, as POSIX asks of an interactive shell; from a pipe it catches nothing. Rejected: a hand-written line editor, ctrlc (no SIGQUIT), and ignoring the signals (the program would inherit the ignore).
 - **Tests:** a table test and two property tests for the grammar (round-trip, and the open-quote message), a smoke test that pipes the P1 scenarios through the real binary in CI, and throwaway probes against bash for everything else (`program.md`, D-1 and D-8).
 
 ## Risks / Trade-offs
 
 From `architecture.md`, Risks and unknowns:
 
-- [rustyline could stop restoring tarnish's SIGINT handler after a read] → slice 4's pseudo-terminal probe checks Ctrl-C while a program runs.
-- [The build compiles two versions of nix, one of them through ctrlc] → harmless, and choosing either version would only move the duplicate.
+- [rustyline's rough edges: a key pressed during its cursor-position question is lost, the prompt always uses `/dev/tty`, more than 1024 open files crash it on macOS, and a line typed ahead for a program goes to tarnish] → listed in the README; each is rustyline's to fix.
 - [One read per byte on piped input] → bash reads a pipe the same way, and the scripts tarnish gets are short.
 - [Pipes and redirects will change `run`] → expected: the prototype showed `run` splitting into start and wait, while `resolve` stays as it is.
 - [Builtins inside a future pipeline] → bash and zsh disagree, so the choice is left for when pipes are built.

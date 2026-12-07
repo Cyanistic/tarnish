@@ -25,12 +25,20 @@ When reading from a pipe, tarnish SHALL read no further than the end of the line
 - **THEN** it prints `got:payload`, and tarnish never runs `payload` as a command
 
 ### Requirement: A pipe left nonblocking is read like any other
-When a read answers "try again" because the pipe was left in nonblocking mode, tarnish SHALL switch the pipe back to blocking and read again, reporting nothing.
+When a read answers "try again" because the pipe was left in nonblocking mode, tarnish SHALL switch the pipe back to blocking and read again, reporting nothing. Before reading each line, tarnish SHALL switch the pipe back to blocking reads, as POSIX `sh` requires, so a program that left it nonblocking doesn't break the next one.
 
 #### Scenario: The next line arrives late
 - **GIVEN** tarnish's stdin is a pipe in nonblocking mode
 - **WHEN** the line `echo next` arrives after tarnish has started reading
 - **THEN** stdout shows `next`, stderr shows nothing, and tarnish exits with status 0
+
+### Requirement: Signals take their default action
+When stdin or stderr is not a terminal, tarnish SHALL catch no signals, so each takes its default action, as POSIX `sh` requires of a non-interactive shell.
+
+#### Scenario: Ctrl-C during a piped script
+- **GIVEN** the lines `sleep 5` and `echo after` are piped into tarnish, which runs in the terminal's foreground
+- **WHEN** the user presses Ctrl-C while `sleep` runs
+- **THEN** `sleep` and tarnish both end by SIGINT, and `after` is never printed
 
 ### Requirement: A line that isn't valid UTF-8 fails on its own
 A piped line that isn't valid UTF-8 SHALL run nothing, SHALL report `tarnish: input is not valid UTF-8`, and SHALL set the last status to 1. The lines after it SHALL still run.
