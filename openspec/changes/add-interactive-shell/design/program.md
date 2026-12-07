@@ -741,6 +741,12 @@ POSIX's error rules (A-6):
 - `exit abc` followed by `echo next` now pins the message, the status 2 and the stop in one smoke case, so the case with `exit abc` on its own line went away.
 - `Input::ends_at` matches only on `Pipe` for now; slice 4's `Terminal` arm answers yes for `Unreadable` alone.
 
+The final review's fixes (A-7):
+
+- The smoke case for a script without `#!` writes the script with `sh -c`, since tarnish has no redirects. On Linux CI before the fix it failed with `tarnish: ./hello: Exec format error` and 126; on macOS it passed either way, because macOS's `posix_spawnp` falls back to `sh` on its own (probed: plain `posix_spawn` fails there with `Exec format error`).
+- The fallback starts `/bin/sh` with its default argv[0] and the path as its first operand, so the script's `$0` is its path. POSIX also allows the command name there.
+- The nonblocking fix has no smoke case: it needs the next line to arrive after tarnish starts reading, which a test can only arrange with a sleep. Probed instead, with the pipe left nonblocking by the launcher and by a program tarnish ran; without the fix the second printed `tarnish: reading input: Try again` and exited 128.
+
 ## Amendments
 
 ### A-8 (2026-12-07): slice 4's review fixes

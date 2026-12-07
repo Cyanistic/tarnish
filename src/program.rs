@@ -1,10 +1,11 @@
 use std::env;
-use std::io;
+use std::io::{self, ErrorKind};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::PathBuf;
 use std::process;
 
 use mitsein::vec1::Vec1;
+use nix::errno::Errno;
 use nix::unistd::{AccessFlags, access};
 
 use crate::error::{AppError, err, reason};
@@ -40,17 +41,19 @@ impl Program {
     /// or 128 plus the signal that ended it (FR-016).
     pub fn run(self) -> Result<u8, AppError> {
         let (name, args) = self.argv.split_first();
-        let mut command = process::Command::new(&self.path);
-        command.arg0(name).args(args);
-        match env::current_dir() {
-            Ok(dir) => command.env("PWD", dir),
-            // The folder is gone, so there is no path to give, and the PWD tarnish
-            // inherited would name some other folder.
-            Err(_) => command.env_remove("PWD"),
-        };
-        let status = command
-            .status()
-            .map_err(|e| err!(CannotRun, "{}: {}", self.path.display(), reason(&e)))?;
+        let mut program = process::Command::new(&self.path);
+        program.arg0(name).args(args);
+        let status = match start_and_wait(&mut program) {
+            // A file the OS doesn't know how to start, like a script without `#!`, runs
+            // with `sh` (POSIX 2.9.1.6, FR-032). macOS's C library does this on its own,
+            // and Linux's doesn't.
+            Err(e) if e.raw_os_error().map(Errno::from_raw) == Some(Errno::ENOEXEC) => {
+                let mut sh = process::Command::new("/bin/sh");
+                start_and_wait(sh.arg(&self.path).args(args))
+            }
+            started => started,
+        }
+        .map_err(|e| err!(CannotRun, "{}: {}", self.path.display(), reason(&e)))?;
         let status = match status.code() {
             Some(code) => code,
             None => {
@@ -72,7 +75,9 @@ impl Program {
                 Ok(()) => Ok(path),
                 Err(errno) => Err(err!(CannotRun, "{name}: {}", errno.desc())),
             },
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            // A path through a file, like `/etc/hosts/x`, doesn't exist either. POSIX
+            // gives it 127, as zsh and dash do, where bash gives 126.
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
                 Err(err!(NotFound, "{name}: {}", reason(&e)))
             }
             Err(e) => Err(err!(CannotRun, "{name}: {}", reason(&e))),
@@ -108,4 +113,15 @@ impl Program {
         }
         Err(denied.unwrap_or_else(|| err!(NotFound, "{name}: command not found")))
     }
+}
+
+/// Starts `command` with `PWD` set to the current folder (FR-018), and waits for it.
+fn start_and_wait(command: &mut process::Command) -> io::Result<process::ExitStatus> {
+    match env::current_dir() {
+        Ok(dir) => command.env("PWD", dir),
+        // The folder is gone, so there is no path to give, and the PWD tarnish
+        // inherited would name some other folder.
+        Err(_) => command.env_remove("PWD"),
+    };
+    command.status()
 }

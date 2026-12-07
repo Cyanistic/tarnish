@@ -43,7 +43,7 @@ fn run_in(dir: &Path, script: &str) -> process::Output {
 }
 
 #[test]
-fn piped_p1_scenarios_match_bash() {
+fn piped_p1_scenarios() {
     let cases = [
         // Running a program: arguments split on blanks.
         Case {
@@ -70,6 +70,14 @@ fn piped_p1_scenarios_match_bash() {
             stdout: "",
             stderr: "tarnish: /tmp: is a directory\n",
             status: 126,
+        },
+        // A script without `#!` runs with `sh`, as POSIX requires (FR-032). macOS's C
+        // library falls back to `sh` on its own, so only Linux shows tarnish doing it.
+        Case {
+            script: "sh -c \"echo echo hi > hello && chmod +x hello\"\n./hello\n",
+            stdout: "hi\n",
+            stderr: "",
+            status: 0,
         },
         // tarnish reads no further than its own line, so `head` gets `payload`
         // and tarnish never runs it (FR-002).

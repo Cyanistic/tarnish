@@ -19,7 +19,9 @@ tarnish: nosuchcmd: command not found
 status 127
 ```
 
-When a command can't run, tarnish tells you why and which file it means, and sets the same status bash would. That's 127 when it can't find the command, and 126 when it found it but can't run it, like a file without execute permission or a directory. A program killed by a signal gives 128 plus the signal number, so `kill -TERM` shows up as 143.
+When a command can't run, tarnish tells you why and which file it means, and sets the status POSIX asks for. That's 127 when the command doesn't exist, and 126 when it found it but can't run it, like a file without execute permission or a folder you typed the path of (a folder on your `PATH` just gets skipped). bash agrees on all of that except a path that goes through a file, like `/etc/hosts/x`, where it says 126 even though there's nothing there to run. zsh and dash say 127 like POSIX does, so tarnish goes with 127. A program killed by a signal gives 128 plus the signal number, so `kill -TERM` shows up as 143.
+
+A script without a `#!` line at the top still runs. The OS doesn't know what to do with a file like that, so tarnish hands it to `/bin/sh`, same as every other shell. On a Mac the system already does that on its own, but on Linux the way Rust starts programs doesn't, so tarnish does it itself.
 
 tarnish also never reads past the end of the line it's about to run, so a program it starts can read the rest of the script, same as in bash.
 
@@ -44,6 +46,8 @@ tarnish: reading input: Is a directory
 status 128
 ```
 
+Something that looks like a failed read but isn't is a pipe left in nonblocking mode. Reading it while the next line is still on its way comes back with "try again" instead of waiting, so tarnish switches the pipe back to normal and keeps reading, same as bash and dash.
+
 ## Quoting
 
 Quotes and backslashes split a line into words the way bash does.
@@ -60,7 +64,7 @@ EOF
 
 Single quotes keep everything inside exactly as typed. Double quotes do too, except a backslash still works before `"`, `\`, `$` and `` ` ``, same as bash. Outside quotes a backslash makes the next character plain, so `e\ f` is one word. Pieces with nothing between them stick together, which is why `a"b c"d` comes out as `ab cd`.
 
-The one difference is that tarnish has no continuation lines, so every line stands on its own. If a line ends inside a quote, bash would keep reading the next lines looking for the closing quote. tarnish runs nothing and tells you which quote it was, with status 2 like bash, and since a pipe is a script, it stops there like POSIX says a script should. A backslash at the very end of a line just gets dropped, instead of joining the next line on.
+The one difference is that tarnish has no continuation lines, so every line stands on its own. If a line ends inside a quote, bash would keep reading the next lines looking for the closing quote. tarnish runs nothing and tells you which quote it was, with status 2 like bash, and since a pipe is a script, it stops there like POSIX says a script should. A backslash on its own at the very end of a line just gets dropped, instead of joining the next line on.
 
 ```sh
 printf '%s\n' "echo 'abc" | target/debug/tarnish; echo "status $?"
@@ -91,9 +95,9 @@ status 3
 
 A `cd` that fails leaves you where you were, and `cd` on its own goes to `$HOME`. There's no `~` or `cd -` yet, so `cd ~` looks for a folder that's actually named `~`, which usually isn't there.
 
-`pwd` prints the path the OS hands back, with symlinks resolved. On a Mac `/tmp` is a link to `/private/tmp`, so after `cd /tmp` tarnish prints `/private/tmp` where bash prints `/tmp`. bash keeps its own copy of the path you typed to show you, and tarnish doesn't keep the current folder anywhere, it just asks the OS every time.
+`pwd` prints the path the OS hands back, with symlinks resolved. On a Mac `/tmp` is a link to `/private/tmp`, so after `cd /tmp` tarnish prints `/private/tmp` where bash prints `/tmp`. bash keeps its own copy of the path you typed to show you, and tarnish doesn't keep the current folder anywhere, it just asks the OS every time. Same story with `cd /tmp/..`, which ends up in `/private`, the folder above where the link actually points, where bash takes you to `/`.
 
-`exit` ends tarnish with the last status, or with the number you give it wrapped into 0 to 255 like bash does it, so `exit 300` gives 44 and `exit -1` gives 255. If the argument isn't a number, bash, zsh and dash all do something different, so tarnish goes with POSIX. It prints bash's error and sets the status to 2 (or 1 for `exit 1 2`), and in a script it stops right there instead of running the rest with a status nobody meant.
+`exit` ends tarnish with the last status, or with the number you give it wrapped into 0 to 255 like bash does it, so `exit 300` gives 44 and `exit -1` gives 255. The number has to fit in 64 bits, and anything bigger counts as not a number. If the argument isn't a number, bash, zsh and dash all do something different, so tarnish goes with POSIX. It prints bash's error and sets the status to 2 (or 1 for `exit 1 2`), and in a script it stops right there instead of running the rest with a status nobody meant.
 
 ```sh
 printf 'exit abc\necho never runs\n' | target/debug/tarnish; echo "status $?"
@@ -110,4 +114,4 @@ status 2
 cargo test
 ```
 
-This runs a table of quoting cases against the parser, one for each rule above, and a property test that takes random words (any text, including `|`, `$` and non-ASCII), quotes each one a random way and checks it parses back to the same words. It also runs a smoke test that pipes a few scripts through the real binary and checks stdout, stderr and the exit status. CI runs it, plus clippy and rustfmt, on Linux and macOS for every push.
+This runs a table of quoting cases against the parser, one for each rule above, and two property tests. One takes random words (any text, including `|`, `$` and non-ASCII), types each one as a few pieces quoted different ways and checks it parses back to the same words. The other cuts the closing quote off the last word and checks the error names the right quote. It also runs a smoke test that pipes a few scripts through the real binary and checks stdout, stderr and the exit status. CI runs it, plus clippy and rustfmt, on Linux and macOS for every push.
