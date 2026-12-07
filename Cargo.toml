@@ -5,8 +5,10 @@ edition = "2024"
 publish = false
 
 [dependencies]
+ctrlc = "3.5"
 mitsein = "0.10"
 nix = { version = "0.31", default-features = false, features = ["fs"] }   # Errno::desc, unistd::access
+rustyline = "19"
 winnow = "1.0"
 
 [dev-dependencies]
