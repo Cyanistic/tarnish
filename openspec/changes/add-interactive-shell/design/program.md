@@ -76,8 +76,7 @@ publish = false
 [dependencies]
 mitsein = "0.10"
 nix = { version = "0.31", default-features = false, features = ["fs"] }   # Errno::desc, unistd::access, (A-7) fcntl
-# (A-8) buffer-redux keeps keys typed ahead; signal-hook makes rustyline share tarnish's signal library
-rustyline = { version = "19", features = ["buffer-redux", "signal-hook"] }
+rustyline = { version = "19", features = ["buffer-redux"] }   # (A-8) keeps keys typed ahead
 signal-hook = { version = "0.4", default-features = false }   # (A-8) flag::register, in place of ctrlc
 winnow = "1.0"
 
@@ -708,7 +707,7 @@ Each slice ends with `cargo fmt --check`, `cargo clippy --all-targets --locked -
    Needs: slices 1 to 3. Its probes walk all of them.
    Checks: a pseudo-terminal probe (Python's `pty`, with `pyte` to read the screen) covering the four prompt forms in Interface, Ctrl-C at the prompt (line dropped, status unchanged), Ctrl-C during `sleep 30` (prompt shows `[130]`, tarnish stays), ↑ bringing back an earlier line, ← and → moving the cursor, and Ctrl-D printing `exit` on stderr and exiting with the last status, (A-6) and tarnish staying after `exit abc`, `exit 1 2` and an unclosed quote, (A-7) and no prompt when stderr goes to a file. CI can't see any of this; that is the smoke test's stated blind spot. Then the final pass: a fresh probe across every P1 and P2 scenario, SC-002's script comparing stdout, stderr and status with bash for every behavior where bash, zsh and dash agree, CI passing on the commit to share (SC-004), and a read of the README against FR-029.
 
-   (A-8) Then one commit for slice 4's review fixes. Files: `Cargo.toml` and `Cargo.lock` (signal-hook in place of ctrlc, rustyline's features), `input.rs` (`catch_signals`, `editor`, `set_blocking` before every line), `main.rs` (`start` removed), `program.rs` (`--`), `README.md`. Delivers: at a terminal tarnish survives `kill -TERM`, `kill -QUIT` and Ctrl-\, keeps lines typed while a program runs, runs pasted lines in turn, keeps 500 lines of history with repeats, and hands each program a blocking stdin; from a pipe, Ctrl-C ends it. FR-001, FR-026, FR-031, FR-033, FR-034. Checks: a pseudo-terminal probe for each of those, compared with bash, zsh and dash, plus the slice 4 checks again.
+   (A-8) Then one commit for slice 4's review fixes. Files: `Cargo.toml` and `Cargo.lock` (signal-hook in place of ctrlc, rustyline's `buffer-redux`), `input.rs` (`catch_signals`, `editor`, `set_blocking` before every line), `main.rs` (`start` removed), `program.rs` (`--`), `README.md`. Delivers: at a terminal tarnish survives `kill -TERM`, `kill -QUIT` and Ctrl-\, keeps lines typed while a program runs, runs pasted lines in turn, keeps 500 lines of history with repeats, and hands each program a blocking stdin; from a pipe, Ctrl-C ends it. FR-001, FR-026, FR-031, FR-033, FR-034. Checks: a pseudo-terminal probe for each of those, compared with bash, zsh and dash, plus the slice 4 checks again.
 
 ## Deviation log
 
