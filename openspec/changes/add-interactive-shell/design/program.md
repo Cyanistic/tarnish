@@ -768,6 +768,11 @@ Slice 4's review fixes (A-8):
 - Removing ctrlc took nix 0.32, `objc2`, `block2` and `dispatch2` out of `Cargo.lock`.
 - The README's rough edges were each probed or read in rustyline's source. A line typed ahead for `head` runs as a command once `head` ends (probed). A key pressed during the cursor-position question is read in place of the answer (`tty/unix.rs:1196`). `PreferTerm` opens `/dev/tty` (`:1400`). More than 1024 open files panics in nix's `select` (`nix-0.31.4/src/sys/select.rs:24`, status 101): probed with 1,100 files open, while 900 was fine.
 
+The README (task 4.3):
+
+- Cut from about 2,700 words to 580, in the shape of Ship's README: what works, rough edges, building and running, the design and what comes next. A comment at the top says what stays out, and every edge case and comparison with bash is left to the specs, which it links. Approved in chat: "alright it works! let's commit this here!".
+- D-6: the design and "what I'd add next" sections were drafted from the reasons Cyan gave in chat while planning, and he approved them in place of rewriting them.
+
 ## Amendments
 
 ### A-8 (2026-12-07): slice 4's review fixes
