@@ -15,14 +15,11 @@ use crate::error::AppError;
 use crate::input::{Input, Next};
 use crate::line::Line;
 
-/// Owns the input and the last status, the only state tarnish keeps. Each line
-/// goes through `run_line`; `Flow::Exit`, `Next::End` and an error that
-/// `Input::ends_at` picks end the loop, and returning is the one way tarnish ends
-/// (FR-002, FR-021). A line that isn't valid UTF-8 fails on its own (D-4).
+/// Owns the input and the last status, the only state tarnish keeps. Returning
+/// from here is the one way tarnish ends.
 fn main() -> ExitCode {
     let mut input = match Input::open() {
         Ok(input) => input,
-        // D-3: without its input, tarnish can't do its job.
         Err(e) => {
             report(&e);
             return ExitCode::from(e.code().status());
@@ -32,8 +29,6 @@ fn main() -> ExitCode {
     loop {
         let outcome = match input.read(last) {
             Ok(Next::Line(text)) => run_line(&text, last),
-            // Ctrl-C at the prompt: nothing ran, so the status stays (U-2).
-            Ok(Next::Interrupted) => continue,
             Ok(Next::End) => break,
             Err(e) => Err(e),
         };
@@ -54,16 +49,13 @@ fn main() -> ExitCode {
 
 /// Split, give meaning, run. Every `?` here lands in `main`'s one `report`.
 fn run_line(text: &str, last: u8) -> Result<Flow, AppError> {
-    let line: Line = text.parse()?;
-    let Line::Command(words) = line else {
-        return Ok(Flow::Continue(last));
-    };
-    let command = Command::resolve(words)?;
-    command.run(last)
+    match text.parse()? {
+        Line::Blank => Ok(Flow::Continue(last)),
+        Line::Command(words) => Command::resolve(words)?.run(last),
+    }
 }
 
-/// `tarnish: {e}` on stderr (FR-027). A failed write is skipped, as bash and zsh
-/// skip it, so tarnish keeps going (A-3).
+/// Prints `tarnish: {e}` on stderr. A failed write is skipped, so tarnish keeps going.
 #[expect(
     clippy::disallowed_methods,
     reason = "the one place errors are printed"

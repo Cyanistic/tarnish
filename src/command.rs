@@ -19,18 +19,17 @@ pub enum Flow {
 }
 
 impl Command {
-    /// Gives the words a meaning, like `File::open` builds a `File`. `cd`, `pwd` and
-    /// `exit` win over `PATH` (FR-012), and their arguments are matched as slice
-    /// patterns, the same way `CdTarget` and `ExitWith` match theirs; `cd` and `pwd`
-    /// see theirs through `operands`. Any other name is `Program::find`. Reads the
-    /// filesystem; changes nothing.
+    /// Gives the words a meaning. Reads the filesystem to find a program, but
+    /// changes nothing.
     pub fn resolve(words: Vec1<String>) -> Result<Self, AppError> {
         let (name, args) = words.split_first();
-        let builtin = match (name.as_str(), args) {
-            ("cd", args) => Builtin::Cd(CdTarget::try_from(operands(args))?),
-            ("pwd", args) if operands(args).is_empty() => Builtin::Pwd,
-            ("pwd", _) => return Err(err!(Failed, "pwd: too many arguments")),
-            ("exit", args) => Builtin::Exit(ExitWith::try_from(args)?),
+        let builtin = match name.as_str() {
+            "cd" => Builtin::Cd(CdTarget::try_from(operands(args))?),
+            "pwd" => match operands(args) {
+                [] => Builtin::Pwd,
+                _ => return Err(err!(Failed, "pwd: too many arguments")),
+            },
+            "exit" => Builtin::Exit(ExitWith::try_from(args)?),
             _ => return Program::find(words).map(Self::Program),
         };
         Ok(Self::Builtin(builtin))

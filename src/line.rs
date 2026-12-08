@@ -1,24 +1,24 @@
 use std::str::FromStr;
 
 use mitsein::vec1::Vec1;
+use winnow::ascii::{space0, space1};
 use winnow::combinator::{alt, cut_err, delimited, opt, preceded, repeat, separated};
 use winnow::error::{ContextError, StrContext};
 use winnow::prelude::*;
-use winnow::token::{any, one_of, take_till, take_while};
+use winnow::token::{any, one_of, take_till};
 
 use crate::error::{AppError, err};
 
 /// One line of input, split into words. Structure only: no word has a meaning yet.
 #[derive(Debug)]
 pub enum Line {
-    /// Nothing but blanks: runs nothing, status unchanged (FR-003).
+    /// Nothing but blanks.
     Blank,
-    /// The command, then its arguments (FR-004).
+    /// The command, then its arguments.
     Command(Vec1<String>),
 }
 
-/// The only way in. Fails with `Usage` (2): "unclosed single quote" or
-/// "unclosed double quote" (FR-010, U-5).
+/// The only way in. Fails with `Usage` on an unclosed quote.
 impl FromStr for Line {
     type Err = AppError;
 
@@ -43,19 +43,19 @@ impl FromStr for Line {
     }
 }
 
-// The grammar: one private parser per rule, each `fn(&mut &str) -> ModalResult<T>`.
+// The grammar, one parser per rule.
 
-/// Words separated by blanks. A backslash at the very end is dropped (FR-011).
+/// Words separated by blanks. A backslash at the very end is dropped.
 fn words(input: &mut &str) -> ModalResult<Vec<String>> {
-    delimited(blanks, separated(0.., word, blanks1), (blanks, opt('\\'))).parse_next(input)
+    delimited(space0, separated(0.., word, space1), (space0, opt('\\'))).parse_next(input)
 }
 
-/// Pieces with no blank between them, joined: `a"b c"d` is one word (FR-008).
+/// Pieces with no blank between them, joined: `a"b c"d` is one word.
 fn word(input: &mut &str) -> ModalResult<String> {
     repeat(1.., alt((single_quoted, double_quoted, escaped, bare))).parse_next(input)
 }
 
-/// `'...'`: every character inside is literal (FR-005).
+/// `'...'`: every character inside is literal.
 fn single_quoted(input: &mut &str) -> ModalResult<String> {
     delimited(
         '\'',
@@ -66,7 +66,7 @@ fn single_quoted(input: &mut &str) -> ModalResult<String> {
     .parse_next(input)
 }
 
-/// `"..."`: literal, except `\` before `"`, `\`, `$` or `` ` `` (FR-006).
+/// `"..."`: literal, except `\` before `"`, `\`, `$` or `` ` ``.
 fn double_quoted(input: &mut &str) -> ModalResult<String> {
     let inside = alt((
         take_till(1.., ['"', '\\']),
@@ -82,12 +82,12 @@ fn double_quoted(input: &mut &str) -> ModalResult<String> {
     .parse_next(input)
 }
 
-/// `\x` outside quotes: the next character, taken literally (FR-007).
+/// `\x` outside quotes: the next character, taken literally.
 fn escaped(input: &mut &str) -> ModalResult<String> {
     preceded('\\', any).map(String::from).parse_next(input)
 }
 
-/// Plain text up to a blank, a quote or a backslash. `|`, `$` and the rest are text (FR-009).
+/// Plain text up to a blank, a quote or a backslash. `|`, `$` and the rest are text.
 fn bare(input: &mut &str) -> ModalResult<String> {
     take_till(1.., [' ', '\t', '\'', '"', '\\'])
         .map(String::from)
@@ -102,19 +102,10 @@ fn closing<'s>(
     cut_err(quote).context(StrContext::Label(message))
 }
 
-fn blanks<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
-    take_while(0.., [' ', '\t']).parse_next(input)
-}
-
-fn blanks1<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
-    take_while(1.., [' ', '\t']).parse_next(input)
-}
-
 #[cfg(test)]
 mod tests {
-    // Named tests: quoting bugs look right on screen (AGENTS.md, Tests). The table
-    // pins each rule in the product paper; the property looks for combinations
-    // nobody wrote down. Both go through `str::parse::<Line>`.
+    // Quoting bugs look right on screen, so these stay. The table pins each rule;
+    // the property looks for combinations nobody wrote down.
 
     use proptest::collection::vec;
     use proptest::prelude::*;
@@ -127,11 +118,10 @@ mod tests {
         words: Result<&'static [&'static str], &'static str>,
     }
 
-    /// One case for each of FR-004 to FR-011 at least (SC-003).
     #[test]
     fn lines_split_into_words_as_bash_splits_them() {
         let cases = [
-            // FR-003: a blank line has no words.
+            // A blank line has no words.
             Case {
                 line: "",
                 words: Ok(&[]),
@@ -140,7 +130,7 @@ mod tests {
                 line: " \t ",
                 words: Ok(&[]),
             },
-            // FR-004: unquoted spaces and tabs separate words.
+            // Unquoted spaces and tabs separate words.
             Case {
                 line: "ls -la /tmp",
                 words: Ok(&["ls", "-la", "/tmp"]),
@@ -153,7 +143,7 @@ mod tests {
                 line: "a\tb",
                 words: Ok(&["a", "b"]),
             },
-            // FR-005: everything between single quotes is literal.
+            // Everything between single quotes is literal.
             Case {
                 line: "'x y'",
                 words: Ok(&["x y"]),
@@ -166,7 +156,7 @@ mod tests {
                 line: r#"'a"b\'"#,
                 words: Ok(&[r#"a"b\"#]),
             },
-            // FR-006: inside double quotes, `\` escapes only `"`, `\`, `$` and `` ` ``.
+            // Inside double quotes, `\` escapes only `"`, `\`, `$` and `` ` ``.
             Case {
                 line: r#""q\"z" "back\\slash" "dollar\$" "tick\`""#,
                 words: Ok(&[r#"q"z"#, r"back\slash", "dollar$", "tick`"]),
@@ -179,7 +169,7 @@ mod tests {
                 line: r#""it's""#,
                 words: Ok(&["it's"]),
             },
-            // FR-007: outside quotes, `\` takes the next character literally.
+            // Outside quotes, `\` takes the next character literally.
             Case {
                 line: r"e\ f x\ay",
                 words: Ok(&["e f", "xay"]),
@@ -188,7 +178,7 @@ mod tests {
                 line: r#"\'\"\\"#,
                 words: Ok(&[r#"'"\"#]),
             },
-            // FR-008: pieces with no blank between them are one word.
+            // Pieces with no blank between them are one word.
             Case {
                 line: r#"a"b c"d"#,
                 words: Ok(&["ab cd"]),
@@ -201,7 +191,7 @@ mod tests {
                 line: r#"'it'\''s'"#,
                 words: Ok(&["it's"]),
             },
-            // FR-009: characters other shells give a meaning to are plain text.
+            // Characters other shells give a meaning to are plain text.
             Case {
                 line: "ls | wc",
                 words: Ok(&["ls", "|", "wc"]),
@@ -212,7 +202,7 @@ mod tests {
                     "echo", "$HOME", "~", "a&b;c", "<x>", "(y)", "`z`", "*", "?", "[", "#",
                 ]),
             },
-            // FR-010: a line that ends inside a quote is an error.
+            // A line that ends inside a quote is an error.
             Case {
                 line: "echo 'abc",
                 words: Err("unclosed single quote"),
@@ -229,7 +219,7 @@ mod tests {
                 line: r#"'a"b"#,
                 words: Err("unclosed single quote"),
             },
-            // FR-011: a backslash at the very end is dropped.
+            // A backslash at the very end is dropped.
             Case {
                 line: r"echo abc\",
                 words: Ok(&["echo", "abc"]),
