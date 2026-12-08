@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use crate::command::Flow;
 use crate::error::{AppError, err, reason};
 
+/// A builtin, with its arguments already checked.
 #[derive(Debug)]
 pub enum Builtin {
     Cd(CdTarget),
@@ -13,24 +14,23 @@ pub enum Builtin {
     Exit(ExitWith),
 }
 
-/// Where `cd` goes. A bare `cd` is `Home`, never a `None`.
+/// Where `cd` goes.
 #[derive(Debug)]
 pub enum CdTarget {
     Home,
     Dir(PathBuf),
 }
 
-/// What `exit` ends tarnish with. A bare `exit` is `LastStatus`.
+/// What `exit` ends tarnish with.
 #[derive(Debug)]
 pub enum ExitWith {
     LastStatus,
-    /// Already wrapped into 0 to 255: `300` is 44, `-1` is 255 (FR-021).
+    /// Already wrapped into 0 to 255: `300` is 44, `-1` is 255.
     Status(u8),
 }
 
-/// `cd`'s and `pwd`'s arguments without a first `--`. Both follow POSIX's utility
-/// syntax guidelines, where `--` only marks the end of the options. `exit` doesn't
-/// (POSIX 2.15), so its arguments never come through here.
+/// `cd`'s and `pwd`'s arguments without a leading `--`, which only marks the end
+/// of options. POSIX doesn't give `exit` that rule, so it skips this.
 pub fn operands(args: &[String]) -> &[String] {
     match args {
         [first, rest @ ..] if first == "--" => rest,
@@ -38,7 +38,6 @@ pub fn operands(args: &[String]) -> &[String] {
     }
 }
 
-/// `[]` is `Home`, `[dir]` is `Dir`; more is `cd: too many arguments`, status 1 (FR-019).
 impl TryFrom<&[String]> for CdTarget {
     type Error = AppError;
 
@@ -51,16 +50,13 @@ impl TryFrom<&[String]> for CdTarget {
     }
 }
 
-/// `[]` is `LastStatus`, `[n]` is `Status`. A non-number is a `Usage` error (2) and
-/// more arguments `ExitTooMany` (1). Piped input ends at either (FR-022).
 impl TryFrom<&[String]> for ExitWith {
     type Error = AppError;
 
     fn try_from(args: &[String]) -> Result<Self, AppError> {
         match args {
             [] => Ok(Self::LastStatus),
-            // bash, zsh and dash all take a sign and blanks around the number, and
-            // bash takes any number that fits in 64 bits.
+            // Like bash: blanks around the number, a sign, anything that fits in 64 bits.
             [n] => match n.trim_matches([' ', '\t']).parse::<i64>() {
                 Ok(n) => Ok(Self::Status(
                     u8::try_from(n.rem_euclid(256)).expect("a number mod 256 fits in a byte"),
@@ -73,9 +69,7 @@ impl TryFrom<&[String]> for ExitWith {
 }
 
 impl Builtin {
-    /// `cd` changes tarnish's own folder, reading `HOME` with `env::var_os` (FR-018,
-    /// FR-019). `pwd` writes the bytes of `env::current_dir()`, and a failed write is
-    /// an `AppError` (FR-020). `exit` returns `Flow::Exit`.
+    /// Runs the builtin in tarnish's own process.
     pub fn run(self, last: u8) -> Result<Flow, AppError> {
         match self {
             Self::Cd(target) => cd(target).map(|()| Flow::Continue(0)),
@@ -90,13 +84,10 @@ fn cd(target: CdTarget) -> Result<(), AppError> {
     let dir = match target {
         CdTarget::Home => match env::var_os("HOME") {
             None => return Err(err!(Failed, "cd: HOME not set")),
-            // POSIX leaves an empty `HOME` to the shell, and bash, zsh and
-            // dash all stay put.
+            // An empty `HOME` stays put, as in bash.
             Some(home) if home.is_empty() => return Ok(()),
             Some(home) => PathBuf::from(home),
         },
-        // An empty name goes to the OS like any other, and the OS refuses
-        // it, as POSIX's `cd` requires.
         CdTarget::Dir(dir) => dir,
     };
     env::set_current_dir(&dir).map_err(|e| err!(Failed, "cd: {}: {}", dir.display(), reason(&e)))
@@ -110,8 +101,7 @@ fn pwd() -> Result<(), AppError> {
             reason(&e)
         )
     })?;
-    // The OS's bytes as they are: `display()` would swap a name that isn't
-    // UTF-8 for replacement characters.
+    // The OS's bytes as they are, since `display()` would mangle a name that isn't UTF-8.
     let mut line = dir.into_os_string().into_vec();
     line.push(b'\n');
     io::stdout()

@@ -19,11 +19,8 @@ pub enum Flow {
 }
 
 impl Command {
-    /// Gives the words a meaning, like `File::open` builds a `File`. `cd`, `pwd` and
-    /// `exit` win over `PATH` (FR-012), and their arguments are matched as slice
-    /// patterns, the same way `CdTarget` and `ExitWith` match theirs; `cd` and `pwd`
-    /// see theirs through `operands`. Any other name is `Program::find`. Reads the
-    /// filesystem; changes nothing.
+    /// Gives the words a meaning. Reads the filesystem to find a program, but
+    /// changes nothing.
     pub fn resolve(words: Vec1<String>) -> Result<Self, AppError> {
         let (name, args) = words.split_first();
         let builtin = match name.as_str() {

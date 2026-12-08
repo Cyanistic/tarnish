@@ -30,6 +30,10 @@ Data gets a named type, so it can be documented, passed around and given methods
 
 A default, an override or a special case gets its own name in the type, rather than being implied by position, absence or a bare flag. A bare `cd` is `CdTarget::Home` and a bare `exit` is `ExitWith::LastStatus`, not a `None`. Clippy refuses bools in struct fields and function arguments for the same reason; a value that really is yes or no gets an `#[expect]` whose reason says so.
 
+## Comments
+
+A comment says what the code can't. A type or public function whose name doesn't already say what it is gets a one-line doc. A line that would look wrong or arbitrary without its reason, like reading piped input one byte at a time, gets that reason in a line or two. Why a behavior was chosen, with its requirement ids and how other shells compare, lives in the openspec papers and specs, so the code leaves those out.
+
 ## Errors and results
 
 Construct errors with `err!(Code, "...")`. The code decides the exit status.

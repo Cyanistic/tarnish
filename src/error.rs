@@ -3,22 +3,20 @@ use std::io;
 
 use nix::errno::Errno;
 
-/// Why something failed. The status follows from it, in one table.
+/// Why something failed, which decides the exit status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorCode {
     /// 1: `cd` or `pwd` failed, a line wasn't text, or starting failed.
     Failed,
-    /// 1: `exit` with more than one argument (FR-022). Unlike `Failed`, it ends
-    /// piped input (`Input::ends_at`).
+    /// 1: `exit` with more than one argument. Unlike `Failed`, it ends piped input.
     ExitTooMany,
-    /// 2: a malformed line, or `exit` with an argument that isn't a number (FR-010,
-    /// FR-022).
+    /// 2: a line that doesn't parse, or `exit` with an argument that isn't a number.
     Usage,
-    /// 126: found, but can't be run (FR-017).
+    /// 126: found, but can't be run.
     CannotRun,
-    /// 127: not found (FR-017).
+    /// 127: not found.
     NotFound,
-    /// 128: input couldn't be read (FR-031).
+    /// 128: input couldn't be read.
     Unreadable,
 }
 
@@ -34,9 +32,9 @@ impl ErrorCode {
     }
 }
 
-/// The one error type, printed as `tarnish: {message}` (FR-027). It has no
+/// The one error type, printed as `tarnish: {message}`. It has no
 /// `From<io::Error>`, so `?` on an io result doesn't compile until the error
-/// says what tarnish was doing and to which path (AGENTS.md, Errors).
+/// says what tarnish was doing and to which path.
 #[derive(Debug)]
 pub struct AppError {
     code: ErrorCode,
@@ -68,7 +66,7 @@ macro_rules! err {
 }
 pub(crate) use err;
 
-/// The OS's wording for an io error, without Rust's ` (os error N)` (decision 7).
+/// The OS's wording for an io error, without Rust's ` (os error N)`.
 pub fn reason(e: &io::Error) -> String {
     match e.raw_os_error() {
         Some(n) => Errno::from_raw(n).desc().to_owned(),

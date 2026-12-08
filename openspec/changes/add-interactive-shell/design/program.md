@@ -780,6 +780,7 @@ The cleanup after merging:
 - `Command::resolve` matches on the name alone, and `pwd`'s arguments are a slice pattern like `cd`'s and `exit`'s. `Builtin::run` hands `cd` and `pwd` to functions of their own.
 - `prompt` is built from its three parts, with `with_tilde` writing `HOME` as `~`. Probed against the old build with five `HOME` values; every prompt matched.
 - `blanks` and `blanks1` are winnow's `space0` and `space1`, which take the same spaces and tabs.
+- Comments say what the code can't: a one-line doc on each type and public function, and a short reason where a line would look wrong without one. Requirement ids, decision numbers and how other shells compare are left to the papers and specs. `docs/agents/code.md` now says so.
 - Approved in chat: "the rest look a lot cleaner, and comments. let's do all of these on a new branch".
 
 ## Amendments

@@ -15,14 +15,11 @@ use crate::error::AppError;
 use crate::input::{Input, Next};
 use crate::line::Line;
 
-/// Owns the input and the last status, the only state tarnish keeps. Each line
-/// goes through `run_line`; `Flow::Exit`, `Next::End` and an error that
-/// `Input::ends_at` picks end the loop, and returning is the one way tarnish ends
-/// (FR-002, FR-021). A line that isn't valid UTF-8 fails on its own (D-4).
+/// Owns the input and the last status, the only state tarnish keeps. Returning
+/// from here is the one way tarnish ends.
 fn main() -> ExitCode {
     let mut input = match Input::open() {
         Ok(input) => input,
-        // D-3: without its input, tarnish can't do its job.
         Err(e) => {
             report(&e);
             return ExitCode::from(e.code().status());
@@ -58,8 +55,7 @@ fn run_line(text: &str, last: u8) -> Result<Flow, AppError> {
     }
 }
 
-/// `tarnish: {e}` on stderr (FR-027). A failed write is skipped, as bash and zsh
-/// skip it, so tarnish keeps going (A-3).
+/// Prints `tarnish: {e}` on stderr. A failed write is skipped, so tarnish keeps going.
 #[expect(
     clippy::disallowed_methods,
     reason = "the one place errors are printed"

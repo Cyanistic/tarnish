@@ -1,5 +1,5 @@
 // Named test: CI is the only place Linux runs, and this is the only check there that
-// drives the real binary (U-7). Its blind spot: anything that needs a terminal.
+// drives the real binary. Its blind spot: anything that needs a terminal.
 
 use std::fs;
 use std::io::Write;
@@ -71,7 +71,7 @@ fn piped_p1_scenarios() {
             stderr: "tarnish: /tmp: is a directory\n",
             status: 126,
         },
-        // A script without `#!` runs with `sh`, as POSIX requires (FR-032). macOS's C
+        // A script without `#!` runs with `sh`, as POSIX requires. macOS's C
         // library falls back to `sh` on its own, so only Linux shows tarnish doing it.
         Case {
             script: "sh -c \"echo echo hi > hello && chmod +x hello\"\n./hello\n",
@@ -80,28 +80,28 @@ fn piped_p1_scenarios() {
             status: 0,
         },
         // tarnish reads no further than its own line, so `head` gets `payload`
-        // and tarnish never runs it (FR-002).
+        // and tarnish never runs it.
         Case {
             script: "head -n 1\npayload\n",
             stdout: "payload\n",
             stderr: "",
             status: 0,
         },
-        // Quotes and backslashes (FR-005 to FR-008).
+        // Quotes and backslashes.
         Case {
             script: "printf '[%s]' \"two  spaces\" 'single quoted' a\"b c\"d ''\n",
             stdout: "[two  spaces][single quoted][ab cd][]",
             stderr: "",
             status: 0,
         },
-        // An unclosed quote runs nothing and sets 2 (FR-010).
+        // An unclosed quote runs nothing and sets 2.
         Case {
             script: "echo 'abc\n",
             stdout: "",
             stderr: "tarnish: unclosed single quote\n",
             status: 2,
         },
-        // From a pipe, tarnish stops there, as POSIX requires of a script (FR-002).
+        // From a pipe, tarnish stops there, as POSIX requires of a script.
         Case {
             script: "echo \"abc\necho next\n",
             stdout: "",
@@ -114,14 +114,14 @@ fn piped_p1_scenarios() {
             stderr: "",
             status: 0,
         },
-        // A bare `exit` ends with the last status, and nothing after it runs (FR-021).
+        // A bare `exit` ends with the last status, and nothing after it runs.
         Case {
             script: "false\nexit\necho after\n",
             stdout: "",
             stderr: "",
             status: 1,
         },
-        // A bad `exit` argument sets 2, and piped input ends there (FR-022)...
+        // A bad `exit` argument sets 2, and piped input ends there...
         Case {
             script: "exit abc\necho next\n",
             stdout: "",
@@ -135,14 +135,14 @@ fn piped_p1_scenarios() {
             stderr: "tarnish: exit: too many arguments\n",
             status: 1,
         },
-        // A failed `cd` leaves the folder where it was (FR-019).
+        // A failed `cd` leaves the folder where it was.
         Case {
             script: "cd /usr\ncd /nope\npwd\nfalse\n",
             stdout: "/usr\n",
             stderr: "tarnish: cd: /nope: No such file or directory\n",
             status: 1,
         },
-        // `~` is plain text, so `cd` looks for a folder named `~` (P2).
+        // `~` is plain text, so `cd` looks for a folder named `~`.
         Case {
             script: "cd ~\n",
             stdout: "",
@@ -162,7 +162,7 @@ fn piped_p1_scenarios() {
     }
 
     // `|` is plain text, so `ls` gets `|` and `wc` as arguments and reports both
-    // missing (FR-009, P2). GNU and macOS `ls` word that differently, so what
+    // missing. GNU and macOS `ls` word that differently, so what
     // tarnish must print is whatever `ls` prints when run with them directly.
     let dir = tempfile::tempdir().expect("a temporary folder can be created");
     let direct = Command::new("ls")
@@ -183,7 +183,7 @@ fn piped_p1_scenarios() {
 
     // `pwd` prints the path as the OS reports it, so `/tmp` is `/private/tmp` on
     // macOS, and a bare `cd` goes to `HOME`, which is a fresh folder whose path is
-    // only known once it exists (FR-018, FR-020, FR-021).
+    // only known once it exists.
     let home = tempfile::tempdir().expect("a temporary folder can be created");
     let script = "cd /tmp\npwd\ncd\npwd\nexit 3\necho after\n";
     let canonical = |path: &Path| {

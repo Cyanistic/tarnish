@@ -16,28 +16,24 @@ use crate::error::{AppError, ErrorCode, err, reason};
 
 /// Where lines come from, decided once at start.
 pub enum Input {
-    /// stdin and stderr are both terminals: prompt, line editing, and this session's
-    /// history, kept by rustyline with `auto_add_history` (FR-001). Boxed: the editor
-    /// is large next to `Pipe`'s one file handle.
+    /// stdin and stderr are both terminals: a prompt, line editing and history.
+    /// Boxed, since the editor is much larger than `Pipe`'s file.
     Terminal(Box<DefaultEditor>),
-    /// Anything else: no prompt, no editing (FR-002). A duplicate of stdin, read one
-    /// byte at a time, so a program tarnish starts reads from right after this line
-    /// (architecture decision 13).
+    /// Anything else: stdin, read one byte at a time so a program tarnish starts
+    /// reads on from right after this line.
     Pipe(File),
 }
 
 /// What one read gave back.
 pub enum Next {
     Line(String),
-    /// Ctrl-D on an empty line, after writing `exit` to stderr (FR-023, D-5), or the
-    /// end of piped input.
+    /// Ctrl-D on an empty line, or the end of piped input.
     End,
 }
 
 impl Input {
-    /// `Terminal` when stdin and stderr are both terminals, as POSIX `sh` defines an
-    /// interactive shell, otherwise `Pipe` over `io::stdin().as_fd().try_clone_to_owned()`.
-    /// An interactive tarnish also catches the signals it has to survive.
+    /// `Terminal` when stdin and stderr are both terminals, as POSIX defines an
+    /// interactive shell, otherwise `Pipe`.
     pub fn open() -> Result<Self, AppError> {
         #[expect(
             clippy::disallowed_methods,
@@ -55,13 +51,10 @@ impl Input {
         Ok(Self::Pipe(File::from(stdin)))
     }
 
-    /// Waits for the next line. `last` only feeds the prompt. An `Err` is one bad
-    /// line, or input that can't be read (`Unreadable`): at a terminal, any rustyline
-    /// error other than Ctrl-C and Ctrl-D. `ends_at` says which of them end tarnish.
+    /// Waits for the next line. `last` only feeds the prompt.
     pub fn read(&mut self, last: u8) -> Result<Next, AppError> {
-        // A program tarnish ran may have left stdin nonblocking, and the next one to
-        // read it would fail with "try again". POSIX `sh` turns blocking reads back on
-        // (STDIN), and bash, zsh and dash hand the next program a blocking stdin.
+        // A program tarnish ran may have left stdin nonblocking, and then the next
+        // read fails with "try again".
         set_blocking(io::stdin())?;
         match self {
             Self::Terminal(editor) => read_typed(editor, last),
@@ -69,11 +62,9 @@ impl Input {
         }
     }
 
-    /// Whether tarnish ends at an error with this code instead of reading on (POSIX
-    /// 2.8.1). Input that can't be read ends any shell. Piped input is a script, and
-    /// a script also ends at a line that doesn't parse and at a failed `exit`, the
-    /// one special builtin tarnish has (FR-002, FR-022, FR-031). At a terminal, the
-    /// user fixes the line and carries on.
+    /// Whether an error with this code ends tarnish. Piped input is a script, and
+    /// POSIX ends a script at a line that doesn't parse or a failed `exit`. At a
+    /// terminal the user fixes the line and carries on.
     pub fn ends_at(&self, code: ErrorCode) -> bool {
         match self {
             Self::Terminal(_) => code == ErrorCode::Unreadable,
@@ -85,18 +76,12 @@ impl Input {
     }
 }
 
-/// The flag `catch_signals`'s handlers raise. Nothing reads it: what matters is that
-/// tarnish has a handler at all.
+/// Nothing reads it; having a handler at all is what matters.
 static CAUGHT: AtomicBool = AtomicBool::new(false);
 
-/// Catches SIGINT (Ctrl-C), SIGQUIT (`Ctrl-\`) and SIGTERM (`kill`'s default) and does
-/// nothing with them, as POSIX asks of an interactive shell (`sh`, ASYNCHRONOUS
-/// EVENTS). Ctrl-C and `Ctrl-\` reach every process in the terminal's foreground
-/// group, tarnish included. A handler, unlike ignoring the signal, isn't passed on, so
-/// the program tarnish starts still gets the default action and stops (decision 6).
-/// rustyline swaps in its own SIGINT handler while it reads a line, so `kill -INT` at
-/// the prompt drops the line as in bash, then puts this one back. From a pipe tarnish
-/// catches nothing, so Ctrl-C ends it along with the program, as it ends bash.
+/// Keeps Ctrl-C, `Ctrl-\` and `kill` from ending an interactive tarnish, as POSIX
+/// asks. A handler, unlike ignoring the signal, resets when a program starts, so
+/// the program still stops.
 fn catch_signals() -> Result<(), AppError> {
     for signal in [SIGINT, SIGQUIT, SIGTERM] {
         flag::register(signal, &CAUGHT)
@@ -111,31 +96,23 @@ fn editor() -> Result<DefaultEditor, AppError> {
         |e: ReadlineError| err!(Failed, "starting the line editor: {}", readline_reason(&e));
     let config = Config::builder()
         .auto_add_history(true)
-        // bash keeps 500 lines, repeats included. rustyline keeps 100 and drops a line
-        // that repeats the one before, and POSIX asks for at least 128.
+        // 500 lines, repeats included, as bash keeps.
         .max_history_size(500)
         .map_err(failed)?
         .history_ignore_dups(false)
         .map_err(failed)?
-        // The editor draws on the terminal itself, not on stdout, so the prompt and the
-        // line being edited stay out of `tarnish > out.txt`, as they do in bash.
+        // Draw on the terminal, not stdout, so the prompt stays out of `tarnish > out.txt`.
         .behavior(Behavior::PreferTerm)
-        // It draws the prompt from the start of the line, so when a program's output
-        // didn't end with a newline, it moves to a fresh line first instead of drawing
-        // over that output.
+        // Start a fresh line when output didn't end with one, instead of drawing over it.
         .check_cursor_position(true)
-        // Pasted lines arrive as if typed, so each one runs as its newline comes in, as
-        // in macOS's bash. With bracketed paste on, rustyline would hand them back as
-        // one line, newlines and all.
+        // Run pasted lines one at a time; bracketed paste hands them back as one.
         .bracketed_paste(false)
         .build();
     DefaultEditor::with_config(config).map_err(failed)
 }
 
-/// `~/src [1] $ `, built fresh from the current folder, `HOME` and the last status
-/// (FR-024). Like bash's `\w`, a `HOME` of `/` or nothing isn't written as `~`, and an
-/// unset `HOME` leaves the full path. A current folder that no longer exists is
-/// left out, since tarnish keeps no path to show in its place.
+/// `~/src [1] $ `: the current folder, the last status unless it's 0, then `$`. A
+/// folder that's been removed is left out.
 fn prompt(last: u8) -> String {
     let dir = env::current_dir()
         .map(|dir| format!("{} ", with_tilde(&dir)))
@@ -148,7 +125,8 @@ fn prompt(last: u8) -> String {
     format!("{dir}{status}$ ")
 }
 
-/// `dir` with `HOME` written as `~`, as bash's `\w` writes it.
+/// `dir` with `HOME` written as `~`, as bash's `\w` writes it, which leaves a `HOME`
+/// of `/` or nothing alone.
 fn with_tilde(dir: &Path) -> String {
     let home = env::var_os("HOME").filter(|home| !home.is_empty() && home != "/");
     match home.and_then(|home| dir.strip_prefix(home).ok()) {
@@ -174,7 +152,7 @@ fn read_typed(editor: &mut DefaultEditor, last: u8) -> Result<Next, AppError> {
             Ok(line) => return Ok(Next::Line(line)),
             Err(ReadlineError::Interrupted) => {}
             Err(ReadlineError::Eof) => {
-                // bash says why it went away, and says it on stderr (D-5).
+                // Say why tarnish is going away, as bash does.
                 #[expect(
                     clippy::disallowed_methods,
                     reason = "Ctrl-D's `exit` isn't an error, so it doesn't go through report"
@@ -187,9 +165,8 @@ fn read_typed(editor: &mut DefaultEditor, last: u8) -> Result<Next, AppError> {
     }
 }
 
-/// One piped line, read a byte at a time up to its `\n`. A line that isn't valid
-/// UTF-8, or that holds a NUL byte, is an error for that line only (D-4, A-4). A
-/// failed read is `Unreadable`, but a read that comes back `WouldBlock` hasn't failed.
+/// One piped line, read a byte at a time up to its `\n`. A line that isn't text
+/// fails on its own.
 fn read_piped(pipe: &File) -> Result<Next, AppError> {
     let mut line = Vec::new();
     #[expect(
@@ -204,18 +181,13 @@ fn read_piped(pipe: &File) -> Result<Next, AppError> {
             Ok(None) if line.is_empty() => return Ok(Next::End),
             // The last line may end without a `\n`.
             Ok(None) => break,
-            // `read` turned blocking reads on, but whoever started tarnish can switch the
-            // pipe back to nonblocking while tarnish waits on it, and then an empty
-            // pipe answers "try again". bash and dash switch it back and read again
-            // (FR-031).
+            // Whoever started tarnish can make the pipe nonblocking while tarnish waits.
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => set_blocking(pipe)?,
-            // POSIX asks for a message and 128 here (2.8.1, and `sh`, EXIT STATUS),
-            // where bash, zsh and dash stop quietly.
+            // POSIX asks for a message and 128 here, where bash stops quietly.
             Err(e) => return Err(err!(Unreadable, "reading input: {}", reason(&e))),
         }
     }
-    // POSIX: shell input "shall consist of characters and shall not contain the NUL
-    // character" (sh, INPUT FILES). A line that breaks either half fails on its own.
+    // POSIX says shell input is text with no NUL byte.
     if line.contains(&0) {
         return Err(err!(Failed, "input has a NUL byte"));
     }
@@ -224,9 +196,8 @@ fn read_piped(pipe: &File) -> Result<Next, AppError> {
         .map_err(|_| err!(Failed, "input is not valid UTF-8"))
 }
 
-/// Clears `O_NONBLOCK`, so a read with nothing to read waits for more. The flag
-/// belongs to stdin's pipe or terminal, which tarnish shares with every program it
-/// starts, so it can come back after any program runs.
+/// Clears `O_NONBLOCK`, so a read waits for input. The flag lives on the pipe or
+/// terminal, which every program tarnish starts shares.
 fn set_blocking(input: impl AsFd) -> Result<(), AppError> {
     let failed = |errno: nix::Error| err!(Unreadable, "reading input: {}", errno.desc());
     let flags = OFlag::from_bits_retain(fcntl(&input, FcntlArg::F_GETFL).map_err(failed)?);
