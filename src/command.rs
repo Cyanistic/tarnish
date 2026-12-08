@@ -1,7 +1,7 @@
 use mitsein::vec1::Vec1;
 
-use crate::builtin::{Builtin, CdTarget, ExitWith, operands};
-use crate::error::{AppError, err};
+use crate::builtin::Builtin;
+use crate::error::AppError;
 use crate::program::Program;
 
 /// What a line's words mean: a builtin, or a program that was found.
@@ -23,16 +23,10 @@ impl Command {
     /// changes nothing.
     pub fn resolve(words: Vec1<String>) -> Result<Self, AppError> {
         let (name, args) = words.split_first();
-        let builtin = match name.as_str() {
-            "cd" => Builtin::Cd(CdTarget::try_from(operands(args))?),
-            "pwd" => match operands(args) {
-                [] => Builtin::Pwd,
-                _ => return Err(err!(Failed, "pwd: too many arguments")),
-            },
-            "exit" => Builtin::Exit(ExitWith::try_from(args)?),
-            _ => return Program::find(words).map(Self::Program),
-        };
-        Ok(Self::Builtin(builtin))
+        match Builtin::parse(name, args) {
+            Some(builtin) => builtin.map(Self::Builtin),
+            None => Program::find(words).map(Self::Program),
+        }
     }
 
     /// The only step with side effects.

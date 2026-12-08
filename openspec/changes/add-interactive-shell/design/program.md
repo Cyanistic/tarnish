@@ -783,6 +783,14 @@ The cleanup after merging:
 - Comments say what the code can't: a one-line doc on each type and public function, and a short reason where a line would look wrong without one. Requirement ids, decision numbers and how other shells compare are left to the papers and specs. `docs/agents/code.md` now says so.
 - Approved in chat: "the rest look a lot cleaner, and comments. let's do all of these on a new branch".
 
+The design review after the cleanup:
+
+- `Builtin::parse` matches the name and checks the arguments, returning `None` for a name that isn't a builtin, so `resolve` no longer knows which builtins strip `--`. It returns `Option<Result<..>>`: whether the name is a builtin is settled first, then its arguments. `operands` is private, and `CdTarget::try_from` strips `--` itself.
+- `Input::ends_at` matches every `ErrorCode`, so a new code needs its own decision. `ErrorCode` no longer derives `PartialEq` or `Eq`.
+- `start_and_wait` is split: `Program::spawn` starts the program, with the `/bin/sh` fallback on `ENOEXEC`, and `run` waits on the child. The fallback now plainly covers only starting, and pipes will need to start every program before waiting.
+- Left alone: `Next` stays rather than becoming `Option<String>`, since end of input gets a name, not a `None`.
+- Approved in chat: "sounds good. let's change these!".
+
 ## Amendments
 
 ### A-8 (2026-12-07): slice 4's review fixes

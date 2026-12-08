@@ -31,7 +31,7 @@ pub enum ExitWith {
 
 /// `cd`'s and `pwd`'s arguments without a leading `--`, which only marks the end
 /// of options. POSIX doesn't give `exit` that rule, so it skips this.
-pub fn operands(args: &[String]) -> &[String] {
+fn operands(args: &[String]) -> &[String] {
     match args {
         [first, rest @ ..] if first == "--" => rest,
         _ => args,
@@ -42,7 +42,7 @@ impl TryFrom<&[String]> for CdTarget {
     type Error = AppError;
 
     fn try_from(args: &[String]) -> Result<Self, AppError> {
-        match args {
+        match operands(args) {
             [] => Ok(Self::Home),
             [dir] => Ok(Self::Dir(PathBuf::from(dir))),
             _ => Err(err!(Failed, "cd: too many arguments")),
@@ -69,6 +69,21 @@ impl TryFrom<&[String]> for ExitWith {
 }
 
 impl Builtin {
+    /// `None` when `name` isn't a builtin; otherwise the builtin, or why its
+    /// arguments are wrong.
+    pub fn parse(name: &str, args: &[String]) -> Option<Result<Self, AppError>> {
+        let builtin = match name {
+            "cd" => CdTarget::try_from(args).map(Self::Cd),
+            "pwd" => match operands(args) {
+                [] => Ok(Self::Pwd),
+                _ => Err(err!(Failed, "pwd: too many arguments")),
+            },
+            "exit" => ExitWith::try_from(args).map(Self::Exit),
+            _ => return None,
+        };
+        Some(builtin)
+    }
+
     /// Runs the builtin in tarnish's own process.
     pub fn run(self, last: u8) -> Result<Flow, AppError> {
         match self {
