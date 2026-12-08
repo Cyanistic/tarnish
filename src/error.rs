@@ -4,7 +4,7 @@ use std::io;
 use nix::errno::Errno;
 
 /// Why something failed, which decides the exit status.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub enum ErrorCode {
     /// 1: `cd` or `pwd` failed, a line wasn't text, or starting failed.
     Failed,

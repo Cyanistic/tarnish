@@ -66,12 +66,10 @@ impl Input {
     /// POSIX ends a script at a line that doesn't parse or a failed `exit`. At a
     /// terminal the user fixes the line and carries on.
     pub fn ends_at(&self, code: ErrorCode) -> bool {
-        match self {
-            Self::Terminal(_) => code == ErrorCode::Unreadable,
-            Self::Pipe(_) => matches!(
-                code,
-                ErrorCode::Usage | ErrorCode::ExitTooMany | ErrorCode::Unreadable
-            ),
+        match code {
+            ErrorCode::Unreadable => true,
+            ErrorCode::Usage | ErrorCode::ExitTooMany => matches!(self, Self::Pipe(_)),
+            ErrorCode::Failed | ErrorCode::CannotRun | ErrorCode::NotFound => false,
         }
     }
 }

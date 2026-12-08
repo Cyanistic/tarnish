@@ -38,26 +38,32 @@ impl Program {
     /// Runs the program and waits. The status is its exit code, or 128 plus the
     /// signal that ended it.
     pub fn run(self) -> Result<u8, AppError> {
-        let (name, args) = self.argv.split_first();
-        let mut program = process::Command::new(&self.path);
-        program.arg0(name).args(args);
-        let status = match start_and_wait(&mut program) {
-            // A script without `#!` runs with `sh`, as POSIX asks. macOS's C library
-            // does this on its own; Linux's doesn't. `--` keeps a path that starts
-            // with `-` from reading as an option.
-            Err(e) if e.raw_os_error().map(Errno::from_raw) == Some(Errno::ENOEXEC) => {
-                let mut sh = process::Command::new("/bin/sh");
-                start_and_wait(sh.arg("--").arg(&self.path).args(args))
-            }
-            started => started,
-        }
-        .map_err(|e| err!(CannotRun, "{}: {}", self.path.display(), reason(&e)))?;
+        let status = self
+            .spawn()
+            .and_then(|mut child| child.wait())
+            .map_err(|e| err!(CannotRun, "{}: {}", self.path.display(), reason(&e)))?;
         let status = status.code().unwrap_or_else(|| {
             128 + status
                 .signal()
                 .expect("a program that didn't exit was ended by a signal")
         });
         Ok(u8::try_from(status).expect("an exit code, or 128 plus a signal, fits in a byte"))
+    }
+
+    /// Starts the program without waiting for it.
+    fn spawn(&self) -> io::Result<process::Child> {
+        let (name, args) = self.argv.split_first();
+        let mut program = process::Command::new(&self.path);
+        match with_pwd(program.arg0(name).args(args)).spawn() {
+            // A script without `#!` runs with `sh`, as POSIX asks. macOS's C library
+            // does this on its own; Linux's doesn't. `--` keeps a path that starts
+            // with `-` from reading as an option.
+            Err(e) if e.raw_os_error().map(Errno::from_raw) == Some(Errno::ENOEXEC) => {
+                let mut sh = process::Command::new("/bin/sh");
+                with_pwd(sh.arg("--").arg(&self.path).args(args)).spawn()
+            }
+            started => started,
+        }
     }
 
     /// The path as typed, if this user may run it.
@@ -106,12 +112,11 @@ impl Program {
     }
 }
 
-/// Starts `command` with `PWD` set to the current folder, and waits for it.
-fn start_and_wait(command: &mut process::Command) -> io::Result<process::ExitStatus> {
+/// `command` with `PWD` set to the current folder.
+fn with_pwd(command: &mut process::Command) -> &mut process::Command {
     match env::current_dir() {
         Ok(dir) => command.env("PWD", dir),
         // The folder is gone, and the `PWD` tarnish inherited names some other one.
         Err(_) => command.env_remove("PWD"),
-    };
-    command.status()
+    }
 }
