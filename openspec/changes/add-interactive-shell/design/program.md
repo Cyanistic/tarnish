@@ -711,7 +711,67 @@ Each slice ends with `cargo fmt --check`, `cargo clippy --all-targets --locked -
 
 ## Deviation log
 
-None yet.
+Slice 1:
+
+- Each item arrives with the slice that first uses it: `Input::Terminal`, `Next::Interrupted`, `Command::Builtin`, `Flow::Exit`, `start`, the `last` parameter of `Input::read` and `Command::run`, and the rustyline and ctrlc dependencies. Landing them early would mean silencing `dead_code`.
+- Until slice 2, quotes and backslashes are plain text and words split on blanks only. `Line::from_str` turns a grammar failure into `syntax error at column N` (`Usage`), which no slice-1 line can reach; slice 2's quote labels replace it.
+- New items: `DEFAULT_PATH` in `program.rs`; `read_piped` reads with `File::bytes()` under `#[expect(clippy::unbuffered_bytes)]`; D-3's message for a failed duplicate is `duplicating stdin: {reason}`.
+- A failed read of piped input counts as the end of input, quietly, with the last status. bash, zsh and dash all do this (probed with `< /`: no output, status 0). Reporting it instead had made a repeating read error print forever.
+- `Program::at` asks `access` for `X_OK`, as `on_path` does, so a `Program` is always one this user may run. A program that fails to start is named by the path that was found, and the first `PATH` match that can't run keeps the OS's reason instead of a fixed `Permission denied`.
+- When the current folder no longer exists, a program starts without `PWD`, instead of inheriting the `PWD` tarnish started with, which names some other folder.
+
+Slice 2:
+
+- `Line::from_str` takes the user's message from the failure's label with `expect`, replacing slice 1's `syntax error at column N` stand-in. Every rule but `closing` accepts any character, so a missing closing quote is the only way the grammar fails, and every `closing` carries a label. The 6,000-line fuzz probe and the property test back this up.
+- P2's `ls | wc` smoke check compares tarnish with `ls` run directly on `|` and `wc`, because GNU and macOS `ls` word a missing file differently. A first version created both files instead, which tested a different scenario.
+- The property test joins words with single spaces; the table covers runs of blanks and a tab on its own. Its module also imports `proptest::collection::vec` and `super::Line`.
+
+Slice 3:
+
+- `ExitWith::try_from` trims spaces and tabs around the number, takes a sign, and parses it as an `i64` before wrapping it with `rem_euclid(256)`. bash, zsh and dash all take `+5`, `' 5'` and `'5 '` as 5, and bash refuses anything past 64 bits, so `exit 99999999999999999999` is `numeric argument required`. `--` gets no special meaning: bash and zsh read `exit --` as a bare `exit`, dash calls it an illegal number, and tarnish reports it like any other non-number.
+- ~~An empty folder name, from `cd ''` or a bare `cd` with `HOME` set to the empty string, stays put with status 0, as bash, zsh and dash all do. `set_current_dir("")` would fail with `No such file or directory`.~~ (A-6) An empty `HOME` stays put with status 0, as bash, zsh and dash all do; `cd ''` goes to the OS, which refuses it with `No such file or directory`, as POSIX requires.
+- `pwd` has two messages of its own, in bash's shape: `pwd: write error: {reason}` when stdout can't be written (bash 3.2 prints `pwd: write error: Broken pipe`), and `pwd: error retrieving current directory: {reason}` when `env::current_dir()` fails, such as after the folder was removed. bash, zsh and dash print the path they remember there; tarnish keeps no path, which follows from the physical `pwd` in Non-goals.
+- `main` returns from inside the loop on `Flow::Exit`.
+- The smoke test's `run` creates its folder and hands it to `run_in(dir, script)`, so the `cd /tmp`, `pwd`, `cd`, `pwd`, `exit 3` check can build the folder's canonical path. That check sits after the loop, like `ls | wc`. The `cd /nope` case is the product paper's piped example, which needs no run-time value.
+- With no table case left that builds its output at run time, `Case.stdout` is `&'static str` like `stderr`. Each `exit` check is followed by `echo after`, so it fails if `exit` doesn't end the loop, and `exit abc` on its own line pins its status 2 (found in review: a later line had hidden both).
+- `pwd` writes the path's bytes with `write_all` instead of `writeln!` with `display()`, which would swap a folder name that isn't UTF-8 for replacement characters (FR-020: as the OS reports it). Found in review. macOS refuses such names, so it was checked by reading, not by a run.
+
+POSIX's error rules (A-6):
+
+- `exit abc` followed by `echo next` now pins the message, the status 2 and the stop in one smoke case, so the case with `exit abc` on its own line went away.
+- `Input::ends_at` matches only on `Pipe` for now; slice 4's `Terminal` arm answers yes for `Unreadable` alone.
+
+The final review's fixes (A-7):
+
+- The smoke case for a script without `#!` writes the script with `sh -c`, since tarnish has no redirects. On Linux CI before the fix it failed with `tarnish: ./hello: Exec format error` and 126; on macOS it passed either way, because macOS's `posix_spawnp` falls back to `sh` on its own (probed: plain `posix_spawn` fails there with `Exec format error`).
+- The fallback starts `/bin/sh` with its default argv[0] and the path as its first operand, so the script's `$0` is its path. POSIX also allows the command name there.
+- The nonblocking fix has no smoke case~~: it needs the next line to arrive after tarnish starts reading, which a test can only arrange with a sleep~~ (A-8). A test could arrange it without a sleep, by keeping the pipe's read end and waiting for tarnish to clear the flag before writing the line, but a new permanent test needs Cyan's approval. Probed instead, with the pipe left nonblocking by the launcher and by a program tarnish ran; without the fix the second printed `tarnish: reading input: Try again` and exited 128.
+
+Slice 4:
+
+- The editor draws on the terminal, not on stdout: `Config::builder().behavior(Behavior::PreferTerm)`. POSIX has an interactive shell write its prompt to stderr, and bash does, but rustyline 19's default `Behavior::Stdio` draws the prompt and the line being edited on stdout (`rustyline-19.0.0/src/tty/unix.rs:1411`). Probed through a pseudo-terminal with `tarnish > out.txt`: under the default the file held the prompt and every editing escape; under `PreferTerm`, which opens `/dev/tty` (`:1401`), it held `one\nabcdX`, byte for byte what bash's held. tarnish only picks `Terminal` when stderr is a terminal (A-7), so `/dev/tty` is in practice where stderr points. If `/dev/tty` can't be opened, rustyline falls back to stdin and stdout.
+- `check_cursor_position(true)` as well, found in the final pass: rustyline draws the prompt from the start of the line and clears it, so `printf '[%s]' a` printed nothing visible. Now it asks the terminal where the cursor is and starts a new line first, as zsh does (bash draws its prompt right after the output). It also leaves `^C` on its own line after Ctrl-C stops a program, as bash does. rustyline skips the check when typed-ahead keys are waiting.
+- `TERM=dumb` is a gap rustyline doesn't let tarnish close: it treats that terminal as unsupported, reads without editing, and writes the prompt to stdout whatever `Behavior` says (`rustyline-19.0.0/src/lib.rs:703`). Probed: `/private/tmp $ ` landed in `out.txt`.
+- Ctrl-D's `exit` is written in `Input::read` under a second `#[expect(clippy::disallowed_methods)]`, because it isn't an error and so doesn't belong in `report`. `Input::open` needs a third, on the one `let` that asks `io::stderr().is_terminal()`, which the A-7 skeleton's imports already implied. `report` is still the one place errors are printed, but no longer the only `#[expect]` for `std::io::stderr`. rustyline ends the line before it returns, so `exit` sits on the line under the prompt, where bash writes it on the prompt line.
+- The prompt matches bash's `\w`, probed: an unset or empty `HOME`, or a `HOME` of `/`, gives the full path, and `HOME=/usr` makes `/usr/bin` into `~/bin`. Two edges differ. `HOME` is compared by path components, so `HOME=/usr/` in `/usr` shows `~`, where bash shows `/usr`. When the current folder has been removed, the prompt leaves the folder out (`$ `, or `[1] $ `), where bash shows the path it remembers; tarnish keeps none (the physical `pwd` in Non-goals).
+- D-3's messages: ~~`installing the Ctrl-C guard: {e}` with ctrlc's own wording~~ (A-8) `catching signals: {reason}`, and `starting the line editor: {reason}`. A private `readline_reason` gives the OS's wording for rustyline's `Io` and `Errno` errors, through `reason` and `Errno::desc`, and rustyline's own text for the rest; `Input::read` uses it for `reading input: {reason}` too.
+- `main` handles `Next::Interrupted` with `continue`, so the status stays (U-2).
+
+Slice 4's review fixes (A-8):
+
+- The signal guard registers a static `AtomicBool` that nothing reads, with `flag::register`, which takes a `&'static AtomicBool` as well as an `Arc`. signal-hook's safe API has no handler that does nothing.
+- rustyline is built without its `signal-hook` feature, which the first version turned on. With it, rustyline left SIGINT alone, and `kill -INT` at the prompt kept the half-typed line, where bash drops it and POSIX's vi-mode editing ends the line on a SIGINT "generated by typing the interrupt character or by other means" (`sh`, EXTENDED DESCRIPTION). Probed both ways.
+- Ctrl-\ at the prompt drops the line, like Ctrl-C, and bash drops it too. Probed.
+- `editor` maps errors with a `failed` closure, because rustyline's `max_history_size` and `history_ignore_dups` return a `Result`, though neither can fail in rustyline 19 (`config.rs:559`, `:571`).
+- `read_piped` keeps its `WouldBlock` arm. With `set_blocking` before every line, it only matters when whoever started tarnish switches the pipe to nonblocking while tarnish waits on it.
+- The `--` in the `/bin/sh` fallback only matters on Linux. On macOS the C library's own fallback runs first and leaves `--` out, so a script without `#!` at a path starting with `-` fails there (`-dir/x: -d: invalid option`, status 2). Nothing checks the `--` on Linux; the smoke case covers the fallback itself.
+- Removing ctrlc took nix 0.32, `objc2`, `block2` and `dispatch2` out of `Cargo.lock`.
+- The README's rough edges were each probed or read in rustyline's source. A line typed ahead for `head` runs as a command once `head` ends (probed). A key pressed during the cursor-position question is read in place of the answer (`tty/unix.rs:1196`). `PreferTerm` opens `/dev/tty` (`:1400`). More than 1024 open files panics in nix's `select` (`nix-0.31.4/src/sys/select.rs:24`, status 101): probed with 1,100 files open, while 900 was fine.
+
+The README (task 4.3):
+
+- Cut from about 2,700 words to 580, in the shape of Ship's README: what works, rough edges, building and running, the design and what comes next. A comment at the top says what stays out, and every edge case and comparison with bash is left to the specs, which it links. Approved in chat: "alright it works! let's commit this here!".
+- D-6: the design and "what I'd add next" sections were drafted from the reasons Cyan gave in chat while planning, and he approved them in place of rewriting them.
 
 ## Amendments
 
