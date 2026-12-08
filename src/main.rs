@@ -32,8 +32,6 @@ fn main() -> ExitCode {
     loop {
         let outcome = match input.read(last) {
             Ok(Next::Line(text)) => run_line(&text, last),
-            // Ctrl-C at the prompt: nothing ran, so the status stays (U-2).
-            Ok(Next::Interrupted) => continue,
             Ok(Next::End) => break,
             Err(e) => Err(e),
         };
@@ -54,12 +52,10 @@ fn main() -> ExitCode {
 
 /// Split, give meaning, run. Every `?` here lands in `main`'s one `report`.
 fn run_line(text: &str, last: u8) -> Result<Flow, AppError> {
-    let line: Line = text.parse()?;
-    let Line::Command(words) = line else {
-        return Ok(Flow::Continue(last));
-    };
-    let command = Command::resolve(words)?;
-    command.run(last)
+    match text.parse()? {
+        Line::Blank => Ok(Flow::Continue(last)),
+        Line::Command(words) => Command::resolve(words)?.run(last),
+    }
 }
 
 /// `tarnish: {e}` on stderr (FR-027). A failed write is skipped, as bash and zsh

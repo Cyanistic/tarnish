@@ -78,42 +78,43 @@ impl Builtin {
     /// an `AppError` (FR-020). `exit` returns `Flow::Exit`.
     pub fn run(self, last: u8) -> Result<Flow, AppError> {
         match self {
-            Self::Cd(target) => {
-                let dir = match target {
-                    CdTarget::Home => match env::var_os("HOME") {
-                        None => return Err(err!(Failed, "cd: HOME not set")),
-                        // POSIX leaves an empty `HOME` to the shell, and bash, zsh and
-                        // dash all stay put.
-                        Some(home) if home.is_empty() => return Ok(Flow::Continue(0)),
-                        Some(home) => PathBuf::from(home),
-                    },
-                    // An empty name goes to the OS like any other, and the OS refuses
-                    // it, as POSIX's `cd` requires.
-                    CdTarget::Dir(dir) => dir,
-                };
-                env::set_current_dir(&dir)
-                    .map_err(|e| err!(Failed, "cd: {}: {}", dir.display(), reason(&e)))?;
-                Ok(Flow::Continue(0))
-            }
-            Self::Pwd => {
-                let dir = env::current_dir().map_err(|e| {
-                    err!(
-                        Failed,
-                        "pwd: error retrieving current directory: {}",
-                        reason(&e)
-                    )
-                })?;
-                // The OS's bytes as they are: `display()` would swap a name that isn't
-                // UTF-8 for replacement characters.
-                let mut line = dir.into_os_string().into_vec();
-                line.push(b'\n');
-                io::stdout()
-                    .write_all(&line)
-                    .map_err(|e| err!(Failed, "pwd: write error: {}", reason(&e)))?;
-                Ok(Flow::Continue(0))
-            }
+            Self::Cd(target) => cd(target).map(|()| Flow::Continue(0)),
+            Self::Pwd => pwd().map(|()| Flow::Continue(0)),
             Self::Exit(ExitWith::LastStatus) => Ok(Flow::Exit(last)),
             Self::Exit(ExitWith::Status(status)) => Ok(Flow::Exit(status)),
         }
     }
+}
+
+fn cd(target: CdTarget) -> Result<(), AppError> {
+    let dir = match target {
+        CdTarget::Home => match env::var_os("HOME") {
+            None => return Err(err!(Failed, "cd: HOME not set")),
+            // POSIX leaves an empty `HOME` to the shell, and bash, zsh and
+            // dash all stay put.
+            Some(home) if home.is_empty() => return Ok(()),
+            Some(home) => PathBuf::from(home),
+        },
+        // An empty name goes to the OS like any other, and the OS refuses
+        // it, as POSIX's `cd` requires.
+        CdTarget::Dir(dir) => dir,
+    };
+    env::set_current_dir(&dir).map_err(|e| err!(Failed, "cd: {}: {}", dir.display(), reason(&e)))
+}
+
+fn pwd() -> Result<(), AppError> {
+    let dir = env::current_dir().map_err(|e| {
+        err!(
+            Failed,
+            "pwd: error retrieving current directory: {}",
+            reason(&e)
+        )
+    })?;
+    // The OS's bytes as they are: `display()` would swap a name that isn't
+    // UTF-8 for replacement characters.
+    let mut line = dir.into_os_string().into_vec();
+    line.push(b'\n');
+    io::stdout()
+        .write_all(&line)
+        .map_err(|e| err!(Failed, "pwd: write error: {}", reason(&e)))
 }

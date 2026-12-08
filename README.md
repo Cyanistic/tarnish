@@ -49,12 +49,10 @@ CI runs the tests, clippy and rustfmt on Linux and macOS. It has no terminal, so
 Every line goes through three steps, in `run_line` in `src/main.rs`.
 
 ```rust
-let line: Line = text.parse()?;
-let Line::Command(words) = line else {
-    return Ok(Flow::Continue(last));
-};
-let command = Command::resolve(words)?;
-command.run(last)
+match text.parse()? {
+    Line::Blank => Ok(Flow::Continue(last)),
+    Line::Command(words) => Command::resolve(words)?.run(last),
+}
 ```
 
 `Line` (`src/line.rs`) only knows about quoting, so `cd` is still just a word. `Command::resolve` (`src/command.rs`) decides if it's a builtin or a program on `PATH`, and only `run` changes anything. bash decides what a command is after it expands variables (`X=exit; $X 7` exits with 7), so variables can slot in between parsing and resolving later. I tried that and pipes on a throwaway [prototype](https://github.com/Cyanistic/tarnish/tree/prototype/shape-2/prototype) first.

@@ -755,7 +755,7 @@ Slice 4:
 - Ctrl-D's `exit` is written in `Input::read` under a second `#[expect(clippy::disallowed_methods)]`, because it isn't an error and so doesn't belong in `report`. `Input::open` needs a third, on the one `let` that asks `io::stderr().is_terminal()`, which the A-7 skeleton's imports already implied. `report` is still the one place errors are printed, but no longer the only `#[expect]` for `std::io::stderr`. rustyline ends the line before it returns, so `exit` sits on the line under the prompt, where bash writes it on the prompt line.
 - The prompt matches bash's `\w`, probed: an unset or empty `HOME`, or a `HOME` of `/`, gives the full path, and `HOME=/usr` makes `/usr/bin` into `~/bin`. Two edges differ. `HOME` is compared by path components, so `HOME=/usr/` in `/usr` shows `~`, where bash shows `/usr`. When the current folder has been removed, the prompt leaves the folder out (`$ `, or `[1] $ `), where bash shows the path it remembers; tarnish keeps none (the physical `pwd` in Non-goals).
 - D-3's messages: ~~`installing the Ctrl-C guard: {e}` with ctrlc's own wording~~ (A-8) `catching signals: {reason}`, and `starting the line editor: {reason}`. A private `readline_reason` gives the OS's wording for rustyline's `Io` and `Errno` errors, through `reason` and `Errno::desc`, and rustyline's own text for the rest; `Input::read` uses it for `reading input: {reason}` too.
-- `main` handles `Next::Interrupted` with `continue`, so the status stays (U-2).
+- ~~`main` handles `Next::Interrupted` with `continue`, so the status stays (U-2).~~ Replaced in the cleanup after merging, below.
 
 Slice 4's review fixes (A-8):
 
@@ -772,6 +772,15 @@ The README (task 4.3):
 
 - Cut from about 2,700 words to 580, in the shape of Ship's README: what works, rough edges, building and running, the design and what comes next. A comment at the top says what stays out, and every edge case and comparison with bash is left to the specs, which it links. Approved in chat: "alright it works! let's commit this here!".
 - D-6: the design and "what I'd add next" sections were drafted from the reasons Cyan gave in chat while planning, and he approved them in place of rewriting them.
+
+The cleanup after merging:
+
+- `run_line` matches both `Line` variants instead of `let ... else`, so a new kind of line has to be handled there before it compiles.
+- `Next::Interrupted` is gone. `read_typed` asks again after Ctrl-C itself, the way `read_piped` handles its own edge cases, so `main` only sees `Line` and `End`. The status still stays (U-2), probed through a pseudo-terminal.
+- `Command::resolve` matches on the name alone, and `pwd`'s arguments are a slice pattern like `cd`'s and `exit`'s. `Builtin::run` hands `cd` and `pwd` to functions of their own.
+- `prompt` is built from its three parts, with `with_tilde` writing `HOME` as `~`. Probed against the old build with five `HOME` values; every prompt matched.
+- `blanks` and `blanks1` are winnow's `space0` and `space1`, which take the same spaces and tabs.
+- Approved in chat: "the rest look a lot cleaner, and comments. let's do all of these on a new branch".
 
 ## Amendments
 

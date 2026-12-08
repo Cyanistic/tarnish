@@ -1,10 +1,11 @@
 use std::str::FromStr;
 
 use mitsein::vec1::Vec1;
+use winnow::ascii::{space0, space1};
 use winnow::combinator::{alt, cut_err, delimited, opt, preceded, repeat, separated};
 use winnow::error::{ContextError, StrContext};
 use winnow::prelude::*;
-use winnow::token::{any, one_of, take_till, take_while};
+use winnow::token::{any, one_of, take_till};
 
 use crate::error::{AppError, err};
 
@@ -47,7 +48,7 @@ impl FromStr for Line {
 
 /// Words separated by blanks. A backslash at the very end is dropped (FR-011).
 fn words(input: &mut &str) -> ModalResult<Vec<String>> {
-    delimited(blanks, separated(0.., word, blanks1), (blanks, opt('\\'))).parse_next(input)
+    delimited(space0, separated(0.., word, space1), (space0, opt('\\'))).parse_next(input)
 }
 
 /// Pieces with no blank between them, joined: `a"b c"d` is one word (FR-008).
@@ -100,14 +101,6 @@ fn closing<'s>(
     message: &'static str,
 ) -> impl ModalParser<&'s str, char, ContextError> {
     cut_err(quote).context(StrContext::Label(message))
-}
-
-fn blanks<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
-    take_while(0.., [' ', '\t']).parse_next(input)
-}
-
-fn blanks1<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
-    take_while(1.., [' ', '\t']).parse_next(input)
 }
 
 #[cfg(test)]

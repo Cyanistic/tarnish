@@ -29,8 +29,6 @@ pub enum Input {
 /// What one read gave back.
 pub enum Next {
     Line(String),
-    /// Ctrl-C at the prompt: the half-typed line is dropped, status unchanged (FR-025).
-    Interrupted,
     /// Ctrl-D on an empty line, after writing `exit` to stderr (FR-023, D-5), or the
     /// end of piped input.
     End,
@@ -66,20 +64,7 @@ impl Input {
         // (STDIN), and bash, zsh and dash hand the next program a blocking stdin.
         set_blocking(io::stdin())?;
         match self {
-            Self::Terminal(editor) => match editor.readline(&prompt(last)) {
-                Ok(line) => Ok(Next::Line(line)),
-                Err(ReadlineError::Interrupted) => Ok(Next::Interrupted),
-                Err(ReadlineError::Eof) => {
-                    // bash says why it went away, and says it on stderr (D-5).
-                    #[expect(
-                        clippy::disallowed_methods,
-                        reason = "Ctrl-D's `exit` isn't an error, so it doesn't go through report"
-                    )]
-                    writeln!(io::stderr(), "exit").ok();
-                    Ok(Next::End)
-                }
-                Err(e) => Err(err!(Unreadable, "reading input: {}", readline_reason(&e))),
-            },
+            Self::Terminal(editor) => read_typed(editor, last),
             Self::Pipe(pipe) => read_piped(pipe),
         }
     }
@@ -152,21 +137,25 @@ fn editor() -> Result<DefaultEditor, AppError> {
 /// unset `HOME` leaves the full path. A current folder that no longer exists is
 /// left out, since tarnish keeps no path to show in its place.
 fn prompt(last: u8) -> String {
-    let mut prompt = String::new();
-    if let Ok(dir) = env::current_dir() {
-        let home = env::var_os("HOME").filter(|home| !home.is_empty() && home != "/");
-        match home.as_deref().and_then(|home| dir.strip_prefix(home).ok()) {
-            Some(below) if below == Path::new("") => prompt.push('~'),
-            Some(below) => prompt.push_str(&format!("~/{}", below.display())),
-            None => prompt.push_str(&dir.display().to_string()),
-        }
-        prompt.push(' ');
+    let dir = env::current_dir()
+        .map(|dir| format!("{} ", with_tilde(&dir)))
+        .unwrap_or_default();
+    let status = if last == 0 {
+        String::new()
+    } else {
+        format!("[{last}] ")
+    };
+    format!("{dir}{status}$ ")
+}
+
+/// `dir` with `HOME` written as `~`, as bash's `\w` writes it.
+fn with_tilde(dir: &Path) -> String {
+    let home = env::var_os("HOME").filter(|home| !home.is_empty() && home != "/");
+    match home.and_then(|home| dir.strip_prefix(home).ok()) {
+        Some(below) if below == Path::new("") => "~".into(),
+        Some(below) => format!("~/{}", below.display()),
+        None => dir.display().to_string(),
     }
-    if last != 0 {
-        prompt.push_str(&format!("[{last}] "));
-    }
-    prompt.push_str("$ ");
-    prompt
 }
 
 /// The OS's wording when rustyline's error came from the OS, as `reason` gives it.
@@ -175,6 +164,26 @@ fn readline_reason(e: &ReadlineError) -> String {
         ReadlineError::Io(e) => reason(e),
         ReadlineError::Errno(errno) => errno.desc().to_owned(),
         e => e.to_string(),
+    }
+}
+
+/// One typed line. Ctrl-C drops the half-typed line and asks again.
+fn read_typed(editor: &mut DefaultEditor, last: u8) -> Result<Next, AppError> {
+    loop {
+        match editor.readline(&prompt(last)) {
+            Ok(line) => return Ok(Next::Line(line)),
+            Err(ReadlineError::Interrupted) => {}
+            Err(ReadlineError::Eof) => {
+                // bash says why it went away, and says it on stderr (D-5).
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "Ctrl-D's `exit` isn't an error, so it doesn't go through report"
+                )]
+                writeln!(io::stderr(), "exit").ok();
+                return Ok(Next::End);
+            }
+            Err(e) => return Err(err!(Unreadable, "reading input: {}", readline_reason(&e))),
+        }
     }
 }
 

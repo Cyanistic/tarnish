@@ -55,14 +55,11 @@ impl Program {
             started => started,
         }
         .map_err(|e| err!(CannotRun, "{}: {}", self.path.display(), reason(&e)))?;
-        let status = match status.code() {
-            Some(code) => code,
-            None => {
-                128 + status
-                    .signal()
-                    .expect("a program that didn't exit was ended by a signal")
-            }
-        };
+        let status = status.code().unwrap_or_else(|| {
+            128 + status
+                .signal()
+                .expect("a program that didn't exit was ended by a signal")
+        });
         Ok(u8::try_from(status).expect("an exit code, or 128 plus a signal, fits in a byte"))
     }
 
